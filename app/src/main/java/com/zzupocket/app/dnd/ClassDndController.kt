@@ -16,6 +16,7 @@ import com.zzupocket.app.MainActivity
 import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.core.WeekSettings
 import com.zzupocket.app.data.whpu.WhpuCalendar
+import com.zzupocket.app.data.whpu.WhpuTerm
 import com.zzupocket.app.ui.nav.AppRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -269,9 +270,13 @@ class ClassDndController(
                     "已按本节预约开启免打扰，预计 $boundary 结束（北京时间）。"
                 !effectiveSettings.enabled && bookedLesson != null ->
                     "已预约本节免打扰：$boundary 开始（北京时间）。"
+                active && activeTarget?.isExam == true ->
+                    "当前为考试时段（${activeTarget.courseName}），预计 $boundary 结束（北京时间）。"
                 active -> "当前为上课时段，预计 $boundary 结束（北京时间）。"
+                boundary != null && activeTarget?.isExam == true ->
+                    "等待下一场考试（${activeTarget.courseName}）：$boundary（北京时间）。"
                 boundary != null -> "等待下一次上课：$boundary（北京时间）。"
-                else -> "没有可调度的课程，请确认真实课表和第一周日期。"
+                else -> "没有可调度的课程或考试，请确认真实课表、第一周日期或考试安排。"
             }
         }
         val activeCountdown = displayLesson?.countdownAt(now, leadMinutes)?.takeIf { showCountdown && !hidden }
@@ -375,8 +380,15 @@ class ClassDndController(
 internal suspend fun loadLocalClassDndPlan(now: Instant = Instant.now()): ClassDndPlan = AppGraph.db.withTransaction {
     val repo = AppGraph.scheduleRepository
     val semester = repo.currentSemester()
-    ClassDndPlanner.plan(semester?.id,
-        semester?.let { AppGraph.uiPrefsStore.weekSettings(it.id) } ?: WeekSettings(),
-        semester?.let { repo.sessionsOfSemester(it.id) }.orEmpty(),
-        semester?.let { repo.periodsForSemester(it.id) }.orEmpty(), now)
+    val exams = semester?.id?.let(WhpuTerm::fromSemesterId)
+        ?.let { AppGraph.whpuExamRepository.cached(it)?.exams }
+        .orEmpty()
+    ClassDndPlanner.plan(
+        semesterId = semester?.id,
+        settings = semester?.let { AppGraph.uiPrefsStore.weekSettings(it.id) } ?: WeekSettings(),
+        sessions = semester?.let { repo.sessionsOfSemester(it.id) }.orEmpty(),
+        periods = semester?.let { repo.periodsForSemester(it.id) }.orEmpty(),
+        now = now,
+        exams = exams,
+    )
 }

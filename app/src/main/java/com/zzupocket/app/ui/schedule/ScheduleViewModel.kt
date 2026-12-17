@@ -15,6 +15,9 @@ import com.zzupocket.app.data.gms.GmsWeekAlign
 import com.zzupocket.app.data.gms.GradLesson
 import com.zzupocket.app.data.prefs.UiPrefsStore
 import com.zzupocket.app.data.repo.ScheduleRepository
+import com.zzupocket.app.data.whpu.WhpuExam
+import com.zzupocket.app.data.whpu.WhpuExamAgenda
+import com.zzupocket.app.data.whpu.WhpuTerm
 import com.zzupocket.app.domain.Course
 import com.zzupocket.app.domain.Period
 import com.zzupocket.app.domain.Plan
@@ -119,6 +122,10 @@ data class ScheduleUiState(
     val weekResolvedOn: LocalDate? = null,
     /** 整学期全部课；翻周时在内存里过滤，不闪空白也不发请求 */
     val allSessions: List<Session> = emptyList(),
+    /** 当前学期的考试安排（教务同步 + 手动添加）及其映射到周课表的块 */
+    val exams: List<WhpuExam> = emptyList(),
+    val examSessions: List<Session> = emptyList(),
+    val detailExam: WhpuExam? = null,
     val practiceCourses: List<com.zzupocket.app.data.whpu.WhpuPracticeCourse> = emptyList(),
     val periods: List<Period> = emptyList(),
     val courses: List<Course> = emptyList(),
@@ -137,11 +144,22 @@ data class ScheduleUiState(
     /** detailCourse 的显示覆盖（名称 + 各时段教室）；null = 没查到/没有 */
     val detailOverrides: DisplayOverridesView? = null,
 ) {
-    /** 该学期有哪些教学周（升序） */
-    val weeks: List<Int> get() = selectedSemester?.weekIndices.orEmpty()
+    /** 该学期有哪些教学周（升序）；若考试周晚于常规上课周，自动延伸到考试周 */
+    val weeks: List<Int>
+        get() {
+            val base = selectedSemester?.weekIndices.orEmpty()
+            val maxExamWeek = examSessions.maxOfOrNull { it.weekIndex } ?: return base
+            val maxBase = base.maxOrNull() ?: return base
+            return if (maxExamWeek > maxBase) {
+                (1..maxExamWeek.coerceAtMost(30)).toList()
+            } else {
+                base
+            }
+        }
     val weekCount: Int get() = weeks.size
 
-    fun sessionsOf(week: Int): List<Session> = allSessions.filter { it.weekIndex == week }
+    fun sessionsOf(week: Int): List<Session> =
+        allSessions.filter { it.weekIndex == week } + examSessions.filter { it.weekIndex == week }
 
     /** 研究生视图有哪些教学周（升序） */
     val gmsWeeks: List<Int> get() = gmsSemester?.weekIndices.orEmpty()
@@ -173,6 +191,7 @@ class ScheduleViewModel : ViewModel() {
         viewModelScope.launch { runCatching { uiPrefs.migrateLegacyWeekAnchor() } }
         viewModelScope.launch { bootstrap() }
         viewModelScope.launch { observeEnrollmentYear() }
+        viewModelScope.launch { observeCurrentExams() }
         // 学籍判定：本科教务认不认这个账号。判为"非本科"就切到研究生视图。
     }
 
@@ -533,6 +552,7 @@ cacheNoticeNeedsLogin = expired,
                             val courses = repo.courses(selected.id)
                             _state.update { it.copy(periods = periods, allSessions = sessions, courses = courses) }
                         }
+                        refreshExamSessions(selected.id, periods)
                         resyncWeekIfDayChanged()
                     }
                 }
@@ -721,6 +741,8 @@ cacheNoticeNeedsLogin = expired,
         val sessions = repo.sessionsOfSemester(semester.id)
         val courses = repo.courses(semester.id)
         val plans = repo.customPlans(semester.id)
+        val termExams = loadExamsForSemester(semester.id)
+        val mappedExams = WhpuExamAgenda.toTimetableSessions(semester.id, termExams, settings, periods)
         val practiceSource = if (semester.id == com.zzupocket.app.data.whpu.WhpuScheduleMapper.DEMO_SEMESTER_ID) {
             com.zzupocket.app.data.whpu.WhpuScheduleMapper.DEMO_SOURCE
         } else {
@@ -736,6 +758,8 @@ cacheNoticeNeedsLogin = expired,
                 // 记下"这个周次是按今天算的"，resume 时才知道要不要重算
                 weekResolvedOn = today,
                 allSessions = sessions,
+                exams = termExams,
+                examSessions = mappedExams,
                 practiceCourses = practice,
                 courses = courses,
                 plans = plans,
@@ -870,9 +894,12 @@ cacheNoticeNeedsLogin = expired,
     /** 补录确认提示的关闭（展示几秒后由界面收起） */
     fun clearPlanNotice() = _state.update { it.copy(planNotice = null) }
 
-    /** 点课程块：自定义日程开编辑框，教务课程开详情 */
+    /** 点课程块：考试块开考试详情，自定义日程开编辑框，教务课程开详情 */
     fun onSessionClick(session: Session) {
-        if (session.source == ScheduleRepository.SOURCE_CUSTOM) {
+        if (session.source == WhpuExamAgenda.SOURCE_EXAM) {
+            val exam = WhpuExamAgenda.findExamForSession(_state.value.exams, session)
+            if (exam != null) _state.update { it.copy(detailExam = exam) }
+        } else if (session.source == ScheduleRepository.SOURCE_CUSTOM) {
             openPlanEditor(_state.value.plans.firstOrNull { it.code == session.courseCode })
         } else {
             val pool = if (session.semesterId == GmsScheduleMapper.GRAD_SEMESTER_ID) {
@@ -882,6 +909,56 @@ cacheNoticeNeedsLogin = expired,
             }
             pool.firstOrNull { it.code == session.courseCode }?.let { openDetail(it, session) }
         }
+    }
+
+    fun closeExamDetail() = _state.update { it.copy(detailExam = null) }
+
+    fun deleteManualExamFromSchedule(exam: WhpuExam) {
+        val semesterId = _state.value.selectedSemester?.id ?: return
+        val term = WhpuTerm.fromSemesterId(semesterId) ?: return
+        val manualId = exam.manualId ?: return
+        viewModelScope.launch {
+            runCatching { AppGraph.whpuExamRepository.deleteManualExam(term, manualId) }
+                .onSuccess {
+                    closeExamDetail()
+                    refreshExamSessions(semesterId, _state.value.periods)
+                    AppGraph.appContextOrNull()?.let { ctx ->
+                        runCatching { Widgets.refreshAll(ctx) }
+                    }
+                    _state.update { it.copy(planNotice = "已删除手动考试「${exam.courseName}」 · 提醒与小组件已同步") }
+                }
+                .onFailure { e -> _state.update { it.copy(error = e.toUserMessage()) } }
+        }
+    }
+
+    private suspend fun observeCurrentExams() {
+        runCatching {
+            AppGraph.whpuExamRepository.observeCurrent().collect { current ->
+                val s = _state.value
+                val semesterId = s.selectedSemester?.id ?: return@collect
+                if (current.term?.semesterId != semesterId) return@collect
+                val exams = current.snapshot?.exams.orEmpty()
+                val mapped = WhpuExamAgenda.toTimetableSessions(
+                    semesterId = semesterId,
+                    exams = exams,
+                    weekSettings = s.weekSettingsSnapshot(),
+                    periods = s.periods,
+                )
+                _state.update { it.copy(exams = exams, examSessions = mapped) }
+            }
+        }
+    }
+
+    private suspend fun loadExamsForSemester(semesterId: Int): List<WhpuExam> {
+        val term = WhpuTerm.fromSemesterId(semesterId) ?: return emptyList()
+        return runCatching { AppGraph.whpuExamRepository.cached(term)?.exams }.getOrNull().orEmpty()
+    }
+
+    private suspend fun refreshExamSessions(semesterId: Int, periods: List<Period>) {
+        val exams = loadExamsForSemester(semesterId)
+        val settings = _state.value.weekSettingsSnapshot()
+        val mapped = WhpuExamAgenda.toTimetableSessions(semesterId, exams, settings, periods)
+        _state.update { it.copy(exams = exams, examSessions = mapped) }
     }
 
     fun selectSemester(id: Int) {
@@ -1041,7 +1118,10 @@ cacheNoticeNeedsLogin = expired,
             )
         }
         val id = weekSemesterId() ?: return
-        viewModelScope.launch { runCatching { uiPrefs.saveWeekSettings(id, settings) } }
+        viewModelScope.launch {
+            runCatching { uiPrefs.saveWeekSettings(id, settings) }
+            if (!s.gradMode) refreshExamSessions(id, _state.value.periods)
+        }
     }
 
     /**
@@ -1073,6 +1153,7 @@ cacheNoticeNeedsLogin = expired,
                 notice = if (st.confirmed) null else "周次基准待确认：去「课程表设置」确认一下开学日期",
             )
         }
+        if (!grad) refreshExamSessions(id, _state.value.periods)
     }
 
     fun refresh() {

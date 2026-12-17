@@ -76,9 +76,9 @@ fun ClassDndScreen(onBack: () -> Unit) {
     }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("按真实课表自动切换", style = MaterialTheme.typography.titleMedium)
-            Text("上课时允许闹钟，并沿用系统设置的优先通知；下课只结束 WHPU 的规则，不关闭你手动开启的免打扰。")
-            Text("使用当前课表学期、已确认的第一周日期和北京时间作息。演示课表、自定义日程、无具体时间的实践安排不会触发。")
+            Text("按真实课表与考试自动切换", style = MaterialTheme.typography.titleMedium)
+            Text("上课及考试期间（含手动添加考试）自动开启免打扰，允许闹钟并沿用系统优先通知；结束后只关闭 WHPU 规则，不影响手动免打扰。")
+            Text("使用当前课表学期、已确认的第一周日期和北京时间作息；带明确起止时间的考试同步参与调度。演示课表、自定义日程、无具体时间的实践安排不会触发。")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("开启上课免打扰", modifier = Modifier.weight(1f))
                 Switch(checked = prefs.enabled, enabled = !busy && (prefs.enabled || (policyAccess && exactAccess)),
@@ -137,7 +137,7 @@ fun ClassDndScreen(onBack: () -> Unit) {
                     }
                 })
             }
-            Text("上课前 ${prefs.reminderLeadMinutes} 分钟显示课程时间、教室与倒计时，上课后切换为下课进度；支持在通知中一键预约本节免打扰。")
+            Text("上课/考试前 ${prefs.reminderLeadMinutes} 分钟显示时间、地点与倒计时，开始后切换为结束进度；支持在通知中一键预约本场免打扰。")
             Text("提前提醒时间", style = MaterialTheme.typography.labelLarge)
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 CLASS_REMINDER_LEAD_OPTIONS.forEachIndexed { index, minutes ->
