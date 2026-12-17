@@ -35,9 +35,50 @@ class WhpuCampusServiceTest {
             assertTrue(it.allows("https://cas.whpu.edu.cn/cas/login"))
             assertTrue(it.allows("https://sec.whpu.edu.cn/"))
             assertTrue(it.allows("https://ecardapp.whpu.edu.cn/plat/shouyeUser"))
+            assertTrue(it.allows("https://ecardfwdt.whpu.edu.cn/"))
+            assertTrue(it.allows("https://ecampus.xzxpay.com.cn/"))
+            assertTrue(it.allows("https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb"))
+            assertTrue(it.allows("https://payapp.weixin.qq.com/"))
+            assertFalse(it.allows("https://ecardfwdt.whpu.edu.cn.evil.example/"))
             assertFalse(it.allows("https://jwglxt.whpu.edu.cn/"))
             assertFalse(it.allows(SEAT_ENTRY))
         }
+    }
+
+    @Test fun externalWeChatPaymentIsScopedToCardAndElectricityAndAddsReferer() {
+        listOf(WhpuCampusService.CARD, WhpuCampusService.ELECTRICITY).forEach { service ->
+            assertTrue(service.isExternalPaymentUri("weixin://wap/pay?prepayid=synthetic"))
+            assertFalse(service.isExternalPaymentUri("weixin://"))
+            assertFalse(service.isExternalPaymentUri("weixin://wap/pay?a=1 b=2"))
+            assertFalse(service.isExternalPaymentUri("javascript:alert(1)"))
+            assertFalse(service.isExternalPaymentUri("intent://scan/#Intent;end"))
+            assertEquals(
+                "https://ecampus.xzxpay.com.cn/",
+                service.wechatPayReferer(
+                    "https://ecampus.xzxpay.com.cn/pay/order",
+                    "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb",
+                ),
+            )
+            assertNull(
+                service.wechatPayReferer(
+                    "https://evil.example/",
+                    "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb",
+                ),
+            )
+            assertNull(
+                service.wechatPayReferer(
+                    "https://ecardapp.whpu.edu.cn/plat/shouyeUser",
+                    "https://ecardapp.whpu.edu.cn/plat/other",
+                ),
+            )
+        }
+        assertFalse(WhpuCampusService.SEAT.isExternalPaymentUri("weixin://wap/pay?prepayid=synthetic"))
+        assertNull(
+            WhpuCampusService.SEAT.wechatPayReferer(
+                SEAT_ENTRY,
+                "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb",
+            ),
+        )
     }
     @Test fun navigationDoesNotAllowLookalikeHostsCredentialsPortsOrCleartext() {
         val service = WhpuCampusService.SEAT

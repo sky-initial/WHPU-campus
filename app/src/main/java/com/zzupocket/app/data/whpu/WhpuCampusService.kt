@@ -11,11 +11,38 @@ enum class WhpuCampusService(val title: String, val entry: String, val instructi
     fun allows(url: String): Boolean {
         val parsed = url.toHttpUrlOrNull() ?: return false
         val hosts = when (this) {
-            CARD, ELECTRICITY -> setOf("e.whpu.edu.cn", "cas.whpu.edu.cn", "sec.whpu.edu.cn", "ecardapp.whpu.edu.cn")
+            CARD, ELECTRICITY -> setOf(
+                "e.whpu.edu.cn",
+                "cas.whpu.edu.cn",
+                "sec.whpu.edu.cn",
+                "ecardapp.whpu.edu.cn",
+                "ecardfwdt.whpu.edu.cn",
+                "ecampus.xzxpay.com.cn",
+                "wx.tenpay.com",
+                "payapp.weixin.qq.com",
+            )
             SEAT -> setOf("office.chaoxing.com", "passport2.chaoxing.com")
         }
         return parsed.scheme == "https" && parsed.port == 443 && parsed.username.isEmpty() &&
             parsed.password.isEmpty() && parsed.host in hosts
+    }
+
+    fun isExternalPaymentUri(url: String): Boolean {
+        if (this == SEAT) return false
+        val trimmed = url.trim()
+        return trimmed.startsWith("weixin://", ignoreCase = true) &&
+            trimmed.length > "weixin://".length &&
+            trimmed.none { it.isISOControl() || it.isWhitespace() }
+    }
+
+    /** WeChat H5 checkout validates the Referer header when handing off from a campus payment page. */
+    fun wechatPayReferer(currentUrl: String?, targetUrl: String): String? {
+        if (this == SEAT) return null
+        val target = targetUrl.toHttpUrlOrNull() ?: return null
+        if (target.scheme != "https" || target.host != "wx.tenpay.com") return null
+        val current = currentUrl?.toHttpUrlOrNull() ?: return null
+        if (!allows(currentUrl) || current.host == "wx.tenpay.com") return null
+        return "${current.scheme}://${current.host}/"
     }
 }
 

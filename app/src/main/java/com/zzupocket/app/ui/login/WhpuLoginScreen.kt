@@ -44,16 +44,18 @@ fun WhpuLoginScreen(
     onImported: () -> Unit,
     signInOnly: Boolean = false,
     queryName: String = "成绩查询",
+    initialEntry: WhpuLoginEntry = WhpuLoginEntry.CAS,
     webViewFactory: (android.content.Context) -> WebView = { WebView(it) },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var loginEntry by rememberSaveable { mutableStateOf(initialEntry) }
     var academicPage by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var pageErrorUrl by remember { mutableStateOf<String?>(null) }
-    var host by remember { mutableStateOf("jwglxt.whpu.edu.cn") }
-    var message by remember { mutableStateOf(if (signInOnly) "在下方学校页面完成登录，然后返回${queryName}并刷新。" else "先在下方学校页面登录，再点击“同步到课表”。导入成功后选择第一周日期。") }
+    var host by remember { mutableStateOf(android.net.Uri.parse(loginEntry.url).host ?: "cas.whpu.edu.cn") }
+    var message by remember { mutableStateOf(if (signInOnly) "推荐使用统一身份认证登录，也可切换教学服务管理平台；完成后返回${queryName}并刷新。" else "推荐使用统一身份认证登录，也可切换教学服务管理平台；进入教务页后点击“同步到课表”。") }
     var busy by remember { mutableStateOf(false) }
     var imported by remember { mutableStateOf(false) }
     var syncJob by remember { mutableStateOf<Job?>(null) }
@@ -173,7 +175,7 @@ fun WhpuLoginScreen(
                 CookieManager.getInstance().removeAllCookies {
                     CookieManager.getInstance().flush()
                     webView?.clearHistory()
-                    webView?.loadUrl(WhpuWebPolicy.LOGIN)
+                    webView?.loadUrl(loginEntry.url)
                     busy = false
                     message = "已清除应用内全部网页登录状态，本地缓存保留。"
                 }
@@ -217,6 +219,25 @@ fun WhpuLoginScreen(
                     }) { Text("返回教务") }
                 }
             }
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                WhpuLoginEntry.entries.forEachIndexed { index, entry ->
+                    SegmentedButton(
+                        selected = loginEntry == entry,
+                        onClick = {
+                            if (busy) return@SegmentedButton
+                            loginEntry = entry
+                            beginPageLoad()
+                            host = android.net.Uri.parse(entry.url).host.orEmpty()
+                            webView?.stopLoading()
+                            webView?.loadUrl(entry.url)
+                        },
+                        enabled = !busy,
+                        shape = SegmentedButtonDefaults.itemShape(index, WhpuLoginEntry.entries.size),
+                    ) { Text(entry.label, maxLines = 1) }
+                }
+            }
             pageError?.let { error ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.heightIn(max = controlsMaxHeight).verticalScroll(rememberScrollState())
@@ -226,7 +247,7 @@ fun WhpuLoginScreen(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         TextButton(enabled = !busy, onClick = {
                             beginPageLoad()
-                            webView?.loadUrl(WhpuWebPolicy.LOGIN)
+                            webView?.loadUrl(loginEntry.url)
                         }) { Text("重试") }
                     }
                 }
@@ -293,7 +314,7 @@ fun WhpuLoginScreen(
                         }
                     }
                     webView = this
-                    loadUrl(WhpuWebPolicy.LOGIN)
+                    loadUrl(loginEntry.url)
                 }
             })
         }

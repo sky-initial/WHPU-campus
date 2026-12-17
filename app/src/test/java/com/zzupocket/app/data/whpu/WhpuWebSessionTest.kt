@@ -44,7 +44,13 @@ class WhpuWebSessionTest {
         assertEquals("非 HTTP(S) 跳转", WhpuWebPolicy.navigationOrigin("custom:synthetic-secret"))
     }
     @Test fun navigationAcceptsOnlySchoolHttpsOrigins() {
+        assertTrue(WhpuWebPolicy.allows(WhpuWebPolicy.CAS_LOGIN))
         assertTrue(WhpuWebPolicy.allows(WhpuWebPolicy.LOGIN))
+        assertEquals(listOf(WhpuLoginEntry.CAS, WhpuLoginEntry.ACADEMIC), WhpuLoginEntry.entries)
+        assertEquals(
+            "https://jwglxt.whpu.edu.cn/sso/jziotlogin?ticket=synthetic",
+            WhpuWebPolicy.academicHttpsRedirect("http://jwglxt.whpu.edu.cn/sso/jziotlogin?ticket=synthetic", "GET", true),
+        )
         assertTrue(WhpuWebPolicy.allows("https://cas.whpu.edu.cn/cas/login?service=test"))
         assertTrue(WhpuWebPolicy.allows("https://sec.whpu.edu.cn/"))
         listOf("http://jwglxt.whpu.edu.cn/", "https://jwglxt.whpu.edu.cn.evil.test/",

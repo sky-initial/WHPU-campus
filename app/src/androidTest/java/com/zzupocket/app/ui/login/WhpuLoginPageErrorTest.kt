@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zzupocket.app.MainActivity
+import com.zzupocket.app.data.whpu.WhpuLoginEntry
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -69,9 +70,23 @@ class WhpuLoginPageErrorTest {
         }
     }
 
+    @Test fun defaultsToCasAndAllowsSwitchingToAcademicEntry() {
+        withPage(Failure.SUBRESOURCE_HTTP, initialEntry = WhpuLoginEntry.CAS) { scenario, view, _ ->
+            await { view.finished.get() > 0 }
+            awaitText("统一身份认证")
+            awaitText("教学服务管理平台")
+            scenario.onActivity { assertTrue(view.url.orEmpty().startsWith("https://cas.whpu.edu.cn/authserver/login")) }
+            val finishedBeforeSwitch = view.finished.get()
+            click("教学服务管理平台")
+            await { view.finished.get() > finishedBeforeSwitch }
+            scenario.onActivity { assertTrue(view.url.orEmpty().startsWith("https://jwglxt.whpu.edu.cn/xtgl/login_slogin.html")) }
+        }
+    }
+
     private fun withPage(
         failure: Failure,
         signInOnly: Boolean = false,
+        initialEntry: WhpuLoginEntry = WhpuLoginEntry.ACADEMIC,
         check: (ActivityScenario<MainActivity>, LocalWebView, AtomicBoolean) -> Unit,
     ) {
         val returned = AtomicBoolean(false)
@@ -81,7 +96,7 @@ class WhpuLoginPageErrorTest {
                 activity.setContent {
                     MaterialTheme {
                         WhpuLoginScreen(onBack = { returned.set(true) }, onImported = { returned.set(true) },
-                            signInOnly = signInOnly, webViewFactory = { context ->
+                            signInOnly = signInOnly, initialEntry = initialEntry, webViewFactory = { context ->
                                 LocalWebView(context, failure).also { created.set(it) }
                             })
                     }

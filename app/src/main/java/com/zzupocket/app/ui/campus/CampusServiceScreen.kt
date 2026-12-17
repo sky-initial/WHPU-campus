@@ -83,11 +83,24 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
-                if (service.allows(request.url.toString())) {
+                val target = request.url.toString()
+                if (service.isExternalPaymentUri(target)) {
+                    loading = false
+                    error = openExternalPayment(windowContext, target)
+                    return true
+                }
+                if (service.allows(target)) {
+                    val hasReferer = request.requestHeaders?.keys?.any { it.equals("Referer", ignoreCase = true) } == true
+                    val referer = if (hasReferer) null else service.wechatPayReferer(view.url, target)
+                    if (referer != null) {
+                        beginNavigation()
+                        view.loadUrl(target, mapOf("Referer" to referer))
+                        return true
+                    }
                     beginNavigation()
                     return false
                 }
-                error = "该跳转暂不支持在应用内打开（${WhpuWebPolicy.navigationOrigin(request.url.toString())}）。可在浏览器中从官方入口继续。"
+                error = "该跳转暂不支持在应用内打开（${WhpuWebPolicy.navigationOrigin(target)}）。可在浏览器中从官方入口继续。"
                 loading = false
                 return true
             }
@@ -288,6 +301,17 @@ internal fun openCampusBrowser(context: Context, url: String): String? = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
     null
 } catch (_: ActivityNotFoundException) { "没有可打开该页面的浏览器。" }
+
+internal fun openExternalPayment(context: Context, url: String): String? = try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+    null
+} catch (_: ActivityNotFoundException) {
+    "未检测到微信，请先安装微信或在浏览器中完成充值。"
+} catch (_: SecurityException) {
+    "无法拉起微信支付，可在浏览器中继续充值。"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
