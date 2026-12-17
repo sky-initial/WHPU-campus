@@ -97,6 +97,13 @@ class WhpuElectricityParserTest {
             assertEquals(WhpuElectricityValue(normalized, WhpuElectricityReadingKind.YUAN),
                 WhpuElectricityParser.balance(ElectricityFixture.balance(yuan), ElectricityFixture.room))
         }
+        assertEquals(
+            WhpuElectricityValue("66.48", WhpuElectricityReadingKind.YUAN),
+            WhpuElectricityParser.balance(
+                ElectricityFixture.balance("66.48").replace("当前房间余额为66.48元", "剩余电量: 66.48元"),
+                ElectricityFixture.room,
+            ),
+        )
     }
 
     @Test fun lightingGroupUsesThreeLevelsAndItsVerifiedYuanTemplate() {
@@ -243,6 +250,51 @@ class WhpuElectricityParserTest {
     @Test fun malformedPayloadAndCancellationKeepTheirMeaning() {
         fails { WhpuElectricityParser.directory("<html>private</html>") }
         assertTrue(runCatching { WhpuElectricityParser.parse { throw CancellationException() } }.exceptionOrNull() is CancellationException)
+    }
+
+    @Test fun dynamicFeeItemsAndYuanBalancesWorkWithoutWeakeningStaticChecks() {
+        val items = WhpuElectricityParser.feeItems(
+            """{"code":200,"list":[
+                {"feeitemid":182,"name":"其它楼栋电费充值已停用"},
+                {"feeitemid":306,"name":"网费缴费"},
+                {"feeitemid":307,"name":"金银湖6、7、8栋照明电费"},
+                {"feeitemid":305,"name":"其它楼栋电费充值"}
+            ]}""",
+        )
+        assertEquals(listOf("305", "307"), items.map { it.feeItemId })
+        assertTrue(items.all { it.dynamic })
+
+        val dynamicRoom = ElectricityFixture.room.copy(feeItemId = "305", discoveredName = "其它楼栋电费充值")
+        val value = WhpuElectricityParser.balance(
+            ElectricityFixture.balance("66.48")
+                .replace("当前房间余额为66.48元", "当前房间剩余电量：66.48 元（欠费0元）")
+                .replace("\"示例房间\"", "\"房间\""),
+            dynamicRoom,
+        )
+        assertEquals(WhpuElectricityValue("66.48", WhpuElectricityReadingKind.YUAN), value)
+        // Reject non-yuan unit on dynamic group
+        fails {
+            WhpuElectricityParser.balance(
+                ElectricityFixture.balance("66.48").replace("当前房间余额为66.48元", "剩余电量: 66.48度"),
+                dynamicRoom,
+            )
+        }
+        // Support meterId-only data payloads (ecardfwdt general electricity fee 428)
+        val meterOnlyRoom = ElectricityFixture.room.copy(feeItemId = "428", discoveredName = "其它楼栋电费充值")
+        assertEquals(
+            WhpuElectricityValue("66.48", WhpuElectricityReadingKind.YUAN),
+            WhpuElectricityParser.balance(
+                """{"code":200,"map":{"showData":{"剩余电量":"66.48元"},"data":{"meterId":"M-001"}}}""",
+                meterOnlyRoom,
+            ),
+        )
+        // Reject mismatched room on dynamic group when server echoes room fields
+        fails {
+            WhpuElectricityParser.balance(
+                ElectricityFixture.balance("66.48", roomId = "wrong-room").replace("示例房间", "错误房间"),
+                dynamicRoom,
+            )
+        }
     }
 
     private fun fails(block: () -> Any) {

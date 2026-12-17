@@ -94,4 +94,16 @@ class WhpuCampusServiceTest {
         WhpuCampusService.entries.forEach { assertFalse(it.allows(LIBRARY_ENTRY)) }
         assertEquals("https://office.chaoxing.com:443", WhpuWebPolicy.navigationOrigin("https://office.chaoxing.com/path?token=synthetic"))
     }
+
+    @Test fun cardWebHandoffAcceptsBothOfficialCardOriginsAndStripsBearerPrefix() {
+        assertTrue(WhpuCardWebHandoff.allows("https://ecardapp.whpu.edu.cn/plat/shouyeUser"))
+        assertTrue(WhpuCardWebHandoff.allows("https://ecardfwdt.whpu.edu.cn/plat/shouyeUser#/charge"))
+        assertFalse(WhpuCardWebHandoff.allows("https://e.whpu.edu.cn/"))
+        assertFalse(WhpuCardWebHandoff.allows("http://ecardfwdt.whpu.edu.cn/"))
+        assertFalse(WhpuCardWebHandoff.allows("https://ecardfwdt.whpu.edu.cn.evil.example/"))
+
+        val stripped = WhpuCardWebHandoff.decodeCallback("\"{\\\"token\\\":\\\"bearer synthetic-tok\\\",\\\"type\\\":\\\"bearer\\\"}\"")
+        assertEquals("synthetic-tok", stripped.token)
+        assertEquals("bearer", stripped.type)
+    }
 }

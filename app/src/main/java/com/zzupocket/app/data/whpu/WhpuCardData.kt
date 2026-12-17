@@ -52,17 +52,23 @@ object WhpuCardParser {
 
     fun balanceType(body: String): String = parse {
         val config = Json.parseToJsonElement(data(body).required("getEcardConfig")).jsonObject
-        config.required("type").also { require(it in setOf("1", "2")) }
+        config.required("type").also { require(it in setOf("0", "1", "2")) }
     }
 
     fun cards(body: String, balanceType: String): List<WhpuCard> = parse {
-        require(balanceType in setOf("1", "2"))
+        require(balanceType in setOf("0", "1", "2"))
         val data = data(body)
         require(data.required("retcode") == "0")
         val cards = (data["card"] as? JsonArray ?: error("Missing card list")).map {
             val row = it.jsonObject
-            val balance = if (balanceType == "1") row.minorUnits("elec_accamt") else
-                Math.addExact(row.minorUnits("db_balance"), row.minorUnits("unsettle_amount"))
+            val balance = when (balanceType) {
+                "1" -> row.minorUnits("elec_accamt")
+                "2" -> Math.addExact(row.minorUnits("db_balance"), row.minorUnits("unsettle_amount"))
+                else -> Math.addExact(
+                    row.minorUnits("elec_accamt"),
+                    Math.addExact(row.minorUnits("db_balance"), row.minorUnits("unsettle_amount")),
+                )
+            }
             WhpuCard(row.required("account"), row.text("cardname").orEmpty(), balance)
         }
         require(cards.map { it.account }.toSet().size == cards.size)

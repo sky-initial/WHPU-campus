@@ -10,6 +10,18 @@ const val WHPU_GENERAL_ELECTRICITY = "182"
 const val WHPU_JINYINHU_LIGHTING = "201"
 const val WHPU_CHANGQING_JINHU_ELECTRICITY = "1"
 
+data class WhpuElectricityFeeItem(
+    val feeItemId: String,
+    val name: String,
+    val dynamic: Boolean = false,
+)
+
+val DEFAULT_ELECTRICITY_GROUPS = listOf(
+    WhpuElectricityFeeItem(WHPU_GENERAL_ELECTRICITY, "其他楼栋", dynamic = false),
+    WhpuElectricityFeeItem(WHPU_JINYINHU_LIGHTING, "金银湖 6、7、8 栋照明", dynamic = false),
+    WhpuElectricityFeeItem(WHPU_CHANGQING_JINHU_ELECTRICITY, "常青 1 号楼、金湖 10、11 栋", dynamic = false),
+)
+
 @Serializable enum class WhpuElectricityReadingKind { YUAN, SCHOOL_REMAINING }
 @Serializable data class WhpuElectricityValue(val number: String, val kind: WhpuElectricityReadingKind)
 
@@ -20,6 +32,7 @@ const val WHPU_CHANGQING_JINHU_ELECTRICITY = "1"
     val owner: WhpuCardOwner,
     val feeItemId: String,
     val steps: List<WhpuElectricityStep>,
+    val discoveredName: String? = null,
 ) {
     val label: String get() = steps.joinToString(" · ") { it.option.name }
 }
@@ -60,13 +73,53 @@ object WhpuElectricityParser {
         "room" to ("roomid" to "room"),
     )
     private val numberPattern = Regex("[+-]?\\d+(?:\\.\\d+)?")
+    private val dynamicLabeledYuanPattern = Regex("(?:当前房间余额为|当前房间当前剩余金额|当前剩余电量|剩余电量|剩余金额|可用余额|当前余额|余额)[^0-9+-元度]{0,8}([+-]?\\d+(?:\\.\\d+)?)\\s*元")
+    private val dynamicYuanFindPattern = Regex("([+-]?\\d+(?:\\.\\d+)?)\\s*元")
     private data class BalanceProfile(val fields: Map<String, Pair<String, String>>, val pattern: Regex)
     private val profiles = mapOf(
         WHPU_GENERAL_ELECTRICITY to BalanceProfile(contextFields,
-            Regex("当前房间余额为([+-]?\\d+(?:\\.\\d+)?)元")),
+            Regex("(?:当前房间余额为|剩余电量[:：]\\s*)([+-]?\\d+(?:\\.\\d+)?)元")),
         WHPU_JINYINHU_LIGHTING to BalanceProfile(contextFields.filterKeys { it != "campus" },
             Regex("当前房间当前剩余金额([+-]?\\d+(?:\\.\\d+)?)元")),
     )
+
+    fun feeItems(body: String): List<WhpuElectricityFeeItem> = parse {
+        val root = Json.parseToJsonElement(body).jsonObject
+        val codePrimitive = root["code"] as? JsonPrimitive
+        if (codePrimitive != null && codePrimitive.contentOrNull?.isNotBlank() == true) {
+            val code = codePrimitive.content.trim().toInt()
+            if (code == 401) throw WhpuElectricityException.SessionExpired()
+            if (code != 200) throw WhpuElectricityException.Business(code)
+        }
+        val list = (root["list"] as? JsonArray)
+            ?: (root["data"] as? JsonArray)
+            ?: ((root["map"] as? JsonObject)?.get("list") as? JsonArray)
+            ?: ((root["data"] as? JsonObject)?.get("list") as? JsonArray)
+            ?: error("Missing feeitem list")
+        val all = list.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = (obj["feeitemid"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?: (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?: return@mapNotNull null
+            val name = (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?: (obj["title"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?: return@mapNotNull null
+            if (id.toLongOrNull()?.let { it > 0 } == true && name.isNotEmpty() && !isDisabledFeeItemName(name)) {
+                WhpuElectricityFeeItem(id, name, dynamic = true)
+            } else null
+        }.distinctBy { it.feeItemId }
+        val electric = all.filter { it.name.contains("电") }
+        sortFeeItems(electric.ifEmpty { all })
+    }
+
+    internal fun isDisabledFeeItemName(name: String): Boolean =
+        name.contains("已停用") || name.contains("停用")
+
+    internal fun sortFeeItems(items: List<WhpuElectricityFeeItem>): List<WhpuElectricityFeeItem> =
+        items.filterNot { isDisabledFeeItemName(it.name) }
+            .sortedBy { item ->
+                if (item.name.contains("其它楼栋") || item.name.contains("其他楼栋")) 0 else 1
+            }
 
     fun directory(body: String): WhpuElectricityDirectory = parse {
         val map = response(body)
@@ -86,6 +139,7 @@ object WhpuElectricityParser {
     }
 
     fun balance(body: String, room: WhpuElectricityRoom): WhpuElectricityValue = parse {
+        if (room.discoveredName != null) return@parse dynamicBalance(body, room)
         val context = requestContext(room)
         val map = response(body)
         if (map["showData"] == null || map["showData"] == JsonNull) {
@@ -111,7 +165,88 @@ object WhpuElectricityParser {
             WhpuElectricityReadingKind.YUAN)
     }
 
+    private val dynamicRoomContextKeys = setOf(
+        "room", "roomid", "roomname",
+        "building", "buildingid", "buildingname",
+        "floor", "floorname",
+        "area", "areaname",
+        "campus", "campusid",
+    )
+
+    internal fun dynamicBalance(body: String, room: WhpuElectricityRoom): WhpuElectricityValue = parse {
+        require(room.discoveredName != null && room.feeItemId.toLongOrNull()?.let { it > 0 } == true)
+        require(room.steps.isNotEmpty() && room.steps.map { it.field.level } == (1..room.steps.size).toList())
+        val map = response(body)
+        if (map["showData"] == null || map["showData"] == JsonNull) {
+            if ((map["tipinfo"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true) {
+                throw WhpuElectricityException.Unavailable()
+            }
+            error("Missing room result")
+        }
+        val showData = map.getValue("showData").jsonObject
+        val textEntries = showData.entries.mapNotNull { (k, v) ->
+            (v as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { k to it }
+        }
+        val data = map["data"] as? JsonObject
+        val roomEchoValues = data?.entries
+            ?.filter { (k, _) -> k.lowercase() in dynamicRoomContextKeys }
+            ?.mapNotNull { (_, v) -> (v as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } }
+            .orEmpty()
+        if (roomEchoValues.isNotEmpty()) {
+            val contextValues = roomEchoValues + textEntries.map { it.second }
+            val lastStep = room.steps.last().option
+            val lastId = lastStep.value.substringBefore('&').trim()
+            val lastName = lastStep.name.trim()
+            val matched = contextValues.any { v ->
+                v == lastId || v == lastName || v == lastStep.value ||
+                    (lastId.length >= 2 && v.length >= 2 && (v.contains(lastId) || lastId.contains(v))) ||
+                    (lastName.length >= 2 && v.length >= 2 && (v.contains(lastName) || lastName.contains(v)))
+            }
+            require(matched) { "Room context mismatch" }
+        }
+        // 1. Prefer explicitly labeled yuan amount (handles extra prompt text around the balance).
+        for ((_, text) in textEntries) {
+            if (text.contains("度") || text.contains("kWh", ignoreCase = true) || text.contains("千瓦时")) continue
+            val labeled = dynamicLabeledYuanPattern.find(text)
+            if (labeled != null) {
+                val yuan = BigDecimal(labeled.groupValues[1])
+                val normalized = yuan.stripTrailingZeros()
+                return@parse WhpuElectricityValue(
+                    normalized.setScale(maxOf(2, normalized.scale())).toPlainString(),
+                    WhpuElectricityReadingKind.YUAN,
+                )
+            }
+        }
+        // 2. Fallback to a single explicit yuan amount in a showData field.
+        for ((_, text) in textEntries) {
+            if (text.contains("度") || text.contains("kWh", ignoreCase = true) || text.contains("千瓦时")) continue
+            val matches = dynamicYuanFindPattern.findAll(text).toList()
+            if (matches.size == 1) {
+                val yuan = BigDecimal(matches.single().groupValues[1])
+                val normalized = yuan.stripTrailingZeros()
+                return@parse WhpuElectricityValue(
+                    normalized.setScale(maxOf(2, normalized.scale())).toPlainString(),
+                    WhpuElectricityReadingKind.YUAN,
+                )
+            }
+        }
+        val plainRemaining = textEntries.firstOrNull { (k, v) ->
+            (k.contains("剩余电量") || k.contains("余额") || k.contains("剩余金额")) && numberPattern.matches(v)
+        }
+        if (plainRemaining != null) {
+            return@parse WhpuElectricityValue(plainRemaining.second, WhpuElectricityReadingKind.SCHOOL_REMAINING)
+        }
+        error("Unsupported balance format")
+    }
+
     internal fun requestContext(room: WhpuElectricityRoom): Map<String, String> = parse {
+        if (room.discoveredName != null) {
+            require(room.feeItemId.toLongOrNull()?.let { it > 0 } == true)
+            require(room.steps.isNotEmpty() && room.steps.map { it.field.level } == (1..room.steps.size).toList())
+            require(room.steps.map { it.field.code }.toSet().size == room.steps.size)
+            require(room.steps.all { it.field.code !in setOf("feeitemid", "type", "level") && it.option.value.isNotBlank() })
+            return@parse emptyMap()
+        }
         val remaining = room.feeItemId == WHPU_CHANGQING_JINHU_ELECTRICITY
         val fields = if (remaining) remainingContextFields else profiles.getValue(room.feeItemId).fields
         require(room.steps.map { it.field.code } == fields.keys.toList())

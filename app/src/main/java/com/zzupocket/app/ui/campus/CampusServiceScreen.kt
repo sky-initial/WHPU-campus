@@ -119,16 +119,27 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                 if (pageErrorUrl != url) { error = null; pageErrorUrl = null }
                 loading = error == null
             }
+            private fun syncCardReady(view: WebView, fallbackUrl: String? = null) {
+                val activeUrl = view.url ?: fallbackUrl
+                cardReady = error == null && !loading && activeUrl != null && WhpuCardWebHandoff.allows(activeUrl)
+                if (cardReady && activeUrl != null && activeUrl.contains("/charge-app", ignoreCase = true)) {
+                    WhpuCardWebHandoff.extractObservedFeeItemId(activeUrl)?.let { id ->
+                        AppGraph.whpuCardSession.recordObservedFeeItem(id, view.title.orEmpty())
+                    }
+                }
+            }
             override fun onPageFinished(view: WebView, url: String) {
                 loading = false
                 canGoBack = view.canGoBack()
-                if (view.url == url) repairViewport(view, url)
-                cardReady = error == null && view.url == url && WhpuCardWebHandoff.allows(url)
+                val activeUrl = view.url ?: url
+                if (error == null && service.allows(activeUrl)) repairViewport(view, activeUrl)
+                syncCardReady(view, url)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 navigationRevision++
                 canGoBack = view.canGoBack()
+                syncCardReady(view, url)
             }
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, sslError: android.net.http.SslError) {
                 handler.cancel()
@@ -190,9 +201,10 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                 val credentials = readCardCredentials(generation)
                 if (cleared || generation != navigationRevision) throw WhpuCardException.SessionChanged()
                 AppGraph.whpuCardSession.accept(credentials.token, credentials.type, webView.settings.userAgentString,
+                    origin = credentials.origin,
                     expectedRevision = revision, isCurrent = { !cleared && generation == navigationRevision })
                 revision = AppGraph.whpuCardSession.currentRevision()
-                val owner = if (forElectricity) AppGraph.whpuElectricityProvider.directory().owner
+                val owner = if (forElectricity) AppGraph.whpuElectricityProvider.verifyOwner()
                     else AppGraph.whpuCardRepository.refresh { !cleared && generation == navigationRevision }.owner
                 AppGraph.whpuCardSession.withCurrent(revision) {
                     if (cleared || generation != navigationRevision) throw WhpuCardException.SessionChanged()
@@ -283,8 +295,10 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
                     TextButton(onClick = model::retry) { Text("重试") }
                     TextButton(onClick = { browserError = openCampusBrowser(context, service.entry) }) { Text("在浏览器打开") }
                 }
-                (browserError ?: model.error)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (onCardSaved != null || onElectricitySignedIn != null) Text(model.cardMessage ?:
+                (browserError ?: model.error ?: model.cardMessage)?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if ((onCardSaved != null || onElectricitySignedIn != null) && model.cardMessage == null) Text(
                     if (onElectricitySignedIn != null) "登录门户后选择“虚拟校园卡”，再点击上方按钮返回查询余额。"
                     else "登录门户后选择“虚拟校园卡”，进入后点击同步。",
                     style = MaterialTheme.typography.bodySmall)

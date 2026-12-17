@@ -180,6 +180,17 @@ class WhpuCardProviderTest {
         assertTrue(accept.await().exceptionOrNull() is WhpuCardException.SessionChanged)
         assertEquals("bearer synthetic-secret", session.capture().authorization)
     }
+    @Test fun usesHandoffOriginWhenSessionComesFromEcardfwdt() = runTest {
+        val requests = mutableListOf<Request>()
+        val session = WhpuCardSession().apply {
+            accept("synthetic-secret", userAgent = "synthetic-webview", origin = "https://ecardfwdt.whpu.edu.cn")
+        }
+        val snapshot = WhpuCardProvider(session, client { requests += it; 200 to body(it) }).fetch()
+        assertEquals(WhpuCardOwner("101"), snapshot.owner)
+        assertTrue(requests.isNotEmpty())
+        assertTrue(requests.all { it.url.host == "ecardfwdt.whpu.edu.cn" })
+    }
+
     @Test fun cancellingFetchCancelsNetworkCall() = runBlocking {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

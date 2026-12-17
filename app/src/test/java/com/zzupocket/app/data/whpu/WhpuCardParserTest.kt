@@ -27,11 +27,14 @@ class WhpuCardParserTest {
     private val transaction get() = parse(CardFixture.page()).records.single()
 
     @Test fun electronicBalanceDoesNotUsePhysicalBalance() {
+        assertEquals(6134L, WhpuCardParser.cards(CardFixture.cards(), "0").single().balanceFen)
         assertEquals(1234L, WhpuCardParser.cards(CardFixture.cards(), "1").single().balanceFen)
         assertEquals(4900L, WhpuCardParser.cards(CardFixture.cards(), "2").single().balanceFen)
     }
     @Test fun acceptsVerifiedConfigAndRejectsUnknownMode() {
+        assertEquals("0", WhpuCardParser.balanceType(CardFixture.config("0")))
         assertEquals("1", WhpuCardParser.balanceType(CardFixture.config()))
+        assertEquals("2", WhpuCardParser.balanceType(CardFixture.config("2")))
         rejects { WhpuCardParser.balanceType(CardFixture.config("unknown")) }
     }
     @Test fun directionUsesTypeAndTimeUsesSchoolTimezoneAndEffectiveTime() {
