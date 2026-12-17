@@ -94,10 +94,11 @@ class WhpuCardProvider(
     private val maxPages: Int = 500,
 ) {
     private val client = client.newBuilder()
+        .withWhpuPreferIpv4Dns(client)
         .cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false).build()
+        .retryOnConnectionFailure(true).build()
 
     suspend fun fetch(): WhpuCardSnapshot {
         val lease = session.capture()

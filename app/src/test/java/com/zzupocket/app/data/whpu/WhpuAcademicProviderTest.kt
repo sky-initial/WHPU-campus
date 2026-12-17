@@ -119,4 +119,12 @@ class WhpuAcademicProviderTest {
         jar.clear()
         assertTrue(jar.loadForRequest(url).isEmpty())
     }
+
+    @Test fun preferIpv4DnsOrdersIpv4AheadOfIpv6WhileKeepingIpv6Fallback() {
+        val v6 = java.net.InetAddress.getByName("2001:da8:3021:11:211:85:193:121")
+        val v4 = java.net.InetAddress.getByName("211.85.193.121")
+        val ordered = WhpuPreferIpv4Dns.order(listOf(v6, v4))
+        assertEquals(listOf(v4, v6), ordered)
+        assertEquals(listOf(v6), WhpuPreferIpv4Dns.order(listOf(v6)))
+    }
 }

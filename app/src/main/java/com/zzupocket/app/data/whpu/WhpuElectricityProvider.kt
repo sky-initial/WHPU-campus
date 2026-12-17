@@ -13,8 +13,8 @@ class WhpuElectricityProvider(
     private val session: WhpuCardSession,
     client: OkHttpClient = OkHttpClient(),
 ) {
-    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+    private val client = client.newBuilder().withWhpuPreferIpv4Dns(client).cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
 
     suspend fun verifyOwner(): WhpuCardOwner = withSession { lease ->
