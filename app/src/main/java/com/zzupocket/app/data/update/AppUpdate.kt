@@ -103,8 +103,10 @@ object AppUpdate {
 /** GitHub Releases 的只读拉取。公开仓不需要 token；访问 `api.github.com` 即可，`github.com` 被校园网拦也不影响检测。 */
 object AppReleaseClient {
 
-    private const val RELEASES_URL =
-        "https://api.github.com/repos/3beuml/ZZUPocket/releases/latest"
+    const val RELEASES_URL =
+        "https://api.github.com/repos/sky-initial/WHPU-campus/releases/latest"
+    const val RELEASES_PAGE_URL =
+        "https://github.com/sky-initial/WHPU-campus/releases/latest"
 
     /** 检测只求「问一下」：起连/整次都用短超时，开屏静默场景与手动场景都不该卡很久 */
     private val http = OkHttpClient.Builder()
@@ -115,30 +117,34 @@ object AppReleaseClient {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    internal fun parseRelease(body: String): AppRelease? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val version = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
+        if (version.isBlank()) return@runCatching null
+        val assets = root["assets"]?.jsonArray ?: JsonArray(emptyList())
+        val apk = assets.map { it.jsonObject }
+            .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
+        AppRelease(
+            version = version.removePrefix("v").removePrefix("V"),
+            notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
+            pageUrl = root["html_url"]?.jsonPrimitive?.content ?: RELEASES_PAGE_URL,
+            downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
+        )
+    }.getOrNull()?.takeIf { it.version.isNotBlank() }
+
     suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
                 .url(RELEASES_URL)
                 .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "WHPU-Pocket")
                 .build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
-                val version = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                if (version.isBlank()) return@withContext null
-                val assets = root["assets"]?.jsonArray ?: kotlinx.serialization.json.JsonArray(emptyList())
-                val apk = assets.map { it.jsonObject }
-                    .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
-                AppRelease(
-                    version = version.removePrefix("v").removePrefix("V"),
-                    notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
-                    pageUrl = root["html_url"]?.jsonPrimitive?.content
-                        ?: "https://github.com/3beuml/ZZUPocket/releases/latest",
-                    downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
-                )
+                parseRelease(response.body?.string().orEmpty())
             }
         }.getOrNull()
-    }.takeIf { it?.version?.isNotBlank() == true }
+    }
 }
 
 /**

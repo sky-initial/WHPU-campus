@@ -72,4 +72,26 @@ class AppUpdateTest {
         val latest = "0.34.0"
         assertTrue(AppUpdate.shouldShowDot("0.32.5", latest, muted = "0.32.9"))
     }
+
+    @Test
+    fun `远端仓库指向WHPU且正确解析APK直链`() {
+        assertEquals(
+            "https://api.github.com/repos/sky-initial/WHPU-campus/releases/latest",
+            AppReleaseClient.RELEASES_URL,
+        )
+        val parsed = AppReleaseClient.parseRelease(
+            """{
+                "tag_name": "v0.34.0",
+                "body": "正式版发布",
+                "html_url": "https://github.com/sky-initial/WHPU-campus/releases/tag/v0.34.0",
+                "assets": [
+                    {"name": "mapping.txt", "browser_download_url": "https://example.test/mapping.txt"},
+                    {"name": "WHPU-Pocket-0.34.0.apk", "browser_download_url": "https://example.test/WHPU-Pocket-0.34.0.apk"}
+                ]
+            }""",
+        )!!
+        assertEquals("0.34.0", parsed.version)
+        assertEquals("正式版发布", parsed.notes)
+        assertEquals("https://example.test/WHPU-Pocket-0.34.0.apk", parsed.downloadUrl)
+    }
 }

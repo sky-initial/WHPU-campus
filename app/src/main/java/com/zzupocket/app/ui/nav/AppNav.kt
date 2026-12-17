@@ -66,6 +66,7 @@ import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.update.AppUpdate
 import com.zzupocket.app.data.update.UpdateCenter
 import com.zzupocket.app.ui.about.AboutScreen
+import com.zzupocket.app.ui.about.WhpuUpdateDialog
 import com.zzupocket.app.ui.campus.CampusServiceScreen
 import com.zzupocket.app.ui.campus.LibraryServicesScreen
 import com.zzupocket.app.data.whpu.WhpuCampusService
@@ -241,8 +242,12 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 }
                 composable(Destination.CAMPUS.route) {
                     var showExport by remember { mutableStateOf(false) }
+                    var showUpdate by remember { mutableStateOf(false) }
                     if (showExport) {
                         ScheduleExportDialog(onDismiss = { showExport = false })
+                    }
+                    if (showUpdate) {
+                        WhpuUpdateDialog(currentVersion = currentVersion, onDismiss = { showUpdate = false })
                     }
                     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = DOCK_CLEARANCE)) {
                         Text("校园服务", style = MaterialTheme.typography.titleLarge)
@@ -255,6 +260,14 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                         TextButton(onClick = { navController.navigate(ROUTE_ELECTRICITY) }) { Text("宿舍电费") }
                         TextButton(onClick = { navController.navigate(ROUTE_LIBRARY) }) { Text("图书馆") }
                         TextButton(onClick = { navController.navigate(ROUTE_APPEARANCE) }) { Text("外观设置") }
+                        TextButton(onClick = { showUpdate = true }) {
+                            val label = if (hasUpdate && remoteRelease != null) {
+                                "检查更新（发现新版本 v${remoteRelease!!.version}）"
+                            } else {
+                                "检查更新（当前 v$currentVersion）"
+                            }
+                            Text(label)
+                        }
                         TextButton(onClick = { navController.navigate(ROUTE_ABOUT) }) { Text("关于") }
                     }
                 }
@@ -265,10 +278,16 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     AppearanceScreen(onBack = { navController.popBackStack() })
                 }
                 composable(ROUTE_ABOUT) {
-                    Column(Modifier.statusBarsPadding().padding(24.dp)) {
+                    var showUpdate by remember { mutableStateOf(false) }
+                    if (showUpdate) {
+                        WhpuUpdateDialog(currentVersion = currentVersion, onDismiss = { showUpdate = false })
+                    }
+                    Column(Modifier.statusBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("WHPU Pocket", style = MaterialTheme.typography.titleLarge)
-                        Text("支持真实课表、成绩、考试、校园卡和三个电费分组查询及离线缓存，未导入课表时展示虚构演示课表。校园卡和电费通过学校网页登录后手动查询，电费显示人民币余额。图书馆使用官方网页，网页内容需联网查看。")
+                        Text("当前版本：v$currentVersion", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("支持真实课表、成绩、考试、校园卡和电费分组原生查询及离线缓存，未导入课表时展示虚构演示课表。校园卡和电费通过学校网页登录后手动查询，电费显示人民币余额。图书馆使用官方网页，网页内容需联网查看。")
                         Text("基于 ZZUPocket 开发，保留原项目 MIT 许可证及版权声明。")
+                        TextButton(onClick = { showUpdate = true }) { Text("检查更新") }
                         TextButton(onClick = { navController.popBackStack() }) { Text("返回") }
                     }
                 }
