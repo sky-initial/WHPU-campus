@@ -59,6 +59,16 @@ class WhpuExamAgendaTest {
             assertEquals("已结束", time.status(Instant.parse("2030-01-10T03:00:00Z")))
         } finally { TimeZone.setDefault(old) }
     }
+    @Test fun formatTimeRoundTripsWithParseTimeAndMarksManualExams() {
+        val formatted = WhpuExamAgenda.formatTime(day, LocalTime.of(9, 5), LocalTime.of(11, 30))
+        assertEquals("2030-01-10(09:05-11:30)", formatted)
+        assertEquals(WhpuExamTime(day, LocalTime.of(9, 5), LocalTime.of(11, 30)), WhpuExamAgenda.parseTime(formatted))
+        assertTrue(runCatching { WhpuExamAgenda.formatTime(day, LocalTime.of(11, 0), LocalTime.of(9, 0)) }.isFailure)
+        val manual = exam(formatted).copy(manualId = "m-1")
+        assertTrue(manual.isManual)
+        assertFalse(exam(formatted).isManual)
+    }
+
     @Test fun shanghaiMidnightMovesExamToNextDay() {
         val instant = Instant.parse("2030-01-09T16:00:00Z")
         val exams = cache(exam("2030-01-10(09:00-11:00)"))

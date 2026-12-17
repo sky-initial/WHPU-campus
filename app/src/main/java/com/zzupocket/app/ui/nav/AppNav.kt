@@ -41,7 +41,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +77,7 @@ import com.zzupocket.app.ui.schedule.BackgroundCropScreen
 import com.zzupocket.app.ui.schedule.CourseOverviewScreen
 import com.zzupocket.app.ui.schedule.DisplaySettingsScreen
 import com.zzupocket.app.ui.schedule.PeriodSettingsScreen
+import com.zzupocket.app.ui.schedule.ScheduleExportDialog
 import com.zzupocket.app.ui.schedule.ScheduleScreen
 import com.zzupocket.app.ui.settings.AppearanceScreen
 import com.zzupocket.app.ui.schedule.WallpaperLayers
@@ -237,11 +240,16 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
                 }
                 composable(Destination.CAMPUS.route) {
+                    var showExport by remember { mutableStateOf(false) }
+                    if (showExport) {
+                        ScheduleExportDialog(onDismiss = { showExport = false })
+                    }
                     Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = DOCK_CLEARANCE)) {
                         Text("校园服务", style = MaterialTheme.typography.titleLarge)
                         TextButton(onClick = { navController.navigate(ROUTE_LOGIN) }) { Text("学校登录与课表同步") }
                         TextButton(onClick = { navController.navigate(ROUTE_GRADES) }) { Text("成绩查询") }
                         TextButton(onClick = { navController.navigate(ROUTE_EXAMS) }) { Text("考试安排") }
+                        TextButton(onClick = { showExport = true }) { Text("导出课表与日程") }
                         TextButton(onClick = { navController.navigate(AppRoutes.CLASS_DND) }) { Text("上课免打扰与提醒") }
                         TextButton(onClick = { navController.navigate(ROUTE_CARD) }) { Text("校园卡") }
                         TextButton(onClick = { navController.navigate(ROUTE_ELECTRICITY) }) { Text("宿舍电费") }

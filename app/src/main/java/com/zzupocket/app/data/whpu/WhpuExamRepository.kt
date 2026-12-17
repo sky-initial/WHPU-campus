@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
 fun interface WhpuExamSource {
     suspend fun fetch(term: WhpuTerm): WhpuExams
 }
@@ -21,6 +25,8 @@ class WhpuExamRepository(
     private val source: WhpuExamSource,
     private val session: WhpuSessionManager,
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
+
     fun observeCurrent() = db.invalidationTrackerFlow("semesters", "kv_cache").map { cachedCurrent() }
 
     suspend fun cachedCurrent(): CurrentWhpuExams = db.withTransaction {
@@ -28,12 +34,109 @@ class WhpuExamRepository(
         CurrentWhpuExams(term, term?.let { cached(it) })
     }
 
-    fun observe(term: WhpuTerm) = db.kvCacheDao().observe(key(term)).map { entry ->
-        entry?.let { WhpuExamsSnapshot(term, Json.decodeFromString<List<WhpuExam>>(it.payload), it.fetchedAt) }
+    fun observe(term: WhpuTerm) = db.invalidationTrackerFlow("kv_cache").map { cached(term) }
+
+    suspend fun cached(term: WhpuTerm): WhpuExamsSnapshot? = db.withTransaction {
+        val schoolEntry = db.kvCacheDao().get(key(term))
+        val manualEntry = db.kvCacheDao().get(manualKey(term))
+        if (schoolEntry == null && manualEntry == null) return@withTransaction null
+        val schoolExams = schoolEntry?.let { json.decodeFromString<List<WhpuExam>>(it.payload) }.orEmpty()
+        val manualExams = manualEntry?.let { json.decodeFromString<List<WhpuExam>>(it.payload) }.orEmpty()
+        if (schoolEntry == null && manualExams.isEmpty()) return@withTransaction null
+        val fetchedAt = schoolEntry?.fetchedAt ?: manualEntry!!.fetchedAt
+        WhpuExamsSnapshot(term, schoolExams + manualExams, fetchedAt)
     }
 
-    suspend fun cached(term: WhpuTerm): WhpuExamsSnapshot? = db.kvCacheDao().get(key(term))?.let {
-        WhpuExamsSnapshot(term, Json.decodeFromString<List<WhpuExam>>(it.payload), it.fetchedAt)
+    suspend fun hasSchoolSnapshot(term: WhpuTerm): Boolean = db.kvCacheDao().get(key(term)) != null
+
+    suspend fun cachedManualExams(term: WhpuTerm): List<WhpuExam> =
+        db.kvCacheDao().get(manualKey(term))?.let { json.decodeFromString<List<WhpuExam>>(it.payload) }.orEmpty()
+
+    suspend fun addManualExam(
+        term: WhpuTerm,
+        courseName: String,
+        date: LocalDate,
+        startTime: LocalTime,
+        endTime: LocalTime,
+        location: String? = null,
+        campus: String? = null,
+        remark: String? = null,
+    ): WhpuExam {
+        val cleanName = courseName.trim()
+        require(cleanName.isNotEmpty()) { "请输入考试名称" }
+        val exam = WhpuExam(
+            courseName = cleanName,
+            courseCode = null,
+            timeText = WhpuExamAgenda.formatTime(date, startTime, endTime),
+            location = location?.trim()?.takeIf { it.isNotEmpty() },
+            campus = campus?.trim()?.takeIf { it.isNotEmpty() },
+            examName = "手动添加",
+            remark = remark?.trim()?.takeIf { it.isNotEmpty() },
+            retake = null,
+            assessment = null,
+            mode = null,
+            manualId = UUID.randomUUID().toString(),
+        )
+        db.withTransaction {
+            val current = cachedManualExams(term)
+            saveManualExamsLocked(term, current + exam)
+        }
+        return exam
+    }
+
+    suspend fun updateManualExam(
+        term: WhpuTerm,
+        manualId: String,
+        courseName: String,
+        date: LocalDate,
+        startTime: LocalTime,
+        endTime: LocalTime,
+        location: String? = null,
+        campus: String? = null,
+        remark: String? = null,
+    ): WhpuExam {
+        val cleanName = courseName.trim()
+        require(cleanName.isNotEmpty()) { "请输入考试名称" }
+        val updated = WhpuExam(
+            courseName = cleanName,
+            courseCode = null,
+            timeText = WhpuExamAgenda.formatTime(date, startTime, endTime),
+            location = location?.trim()?.takeIf { it.isNotEmpty() },
+            campus = campus?.trim()?.takeIf { it.isNotEmpty() },
+            examName = "手动添加",
+            remark = remark?.trim()?.takeIf { it.isNotEmpty() },
+            retake = null,
+            assessment = null,
+            mode = null,
+            manualId = manualId,
+        )
+        db.withTransaction {
+            val current = cachedManualExams(term)
+            val next = if (current.any { it.manualId == manualId }) {
+                current.map { if (it.manualId == manualId) updated else it }
+            } else {
+                current + updated
+            }
+            saveManualExamsLocked(term, next)
+        }
+        return updated
+    }
+
+    suspend fun deleteManualExam(term: WhpuTerm, manualId: String) {
+        db.withTransaction {
+            val next = cachedManualExams(term).filterNot { it.manualId == manualId }
+            saveManualExamsLocked(term, next)
+        }
+    }
+
+    private suspend fun saveManualExamsLocked(term: WhpuTerm, exams: List<WhpuExam>) {
+        if (exams.isEmpty()) {
+            db.kvCacheDao().remove(manualKey(term))
+        } else {
+            db.kvCacheDao().put(
+                KvCacheEntity(manualKey(term), json.encodeToString(exams), System.currentTimeMillis(), 0),
+            )
+        }
     }
 
     suspend fun refresh(term: WhpuTerm, replaceAccount: Boolean = false, legacyAccount: WhpuAccountId? = null): WhpuExamsSnapshot {
@@ -45,11 +148,12 @@ class WhpuExamRepository(
             val result = source.fetch(term)
             if (!current()) throw WhpuAcademicException.SessionChanged()
             require(result.term == term) { "Exam term mismatch" }
-            val snapshot = WhpuExamsSnapshot(term, result.exams, System.currentTimeMillis())
+            val fetchedAt = System.currentTimeMillis()
             scheduleRepository.withWhpuAccount(result.account, replaceAccount, current, legacyAccount) {
-                db.kvCacheDao().put(KvCacheEntity(key(term), Json.encodeToString(result.exams), snapshot.fetchedAt, 0))
+                db.kvCacheDao().put(KvCacheEntity(key(term), json.encodeToString(result.exams), fetchedAt, 0))
             }
-            return snapshot
+            val manual = cachedManualExams(term)
+            return WhpuExamsSnapshot(term, result.exams + manual, fetchedAt)
         } catch (e: WhpuAcademicException.SessionExpired) {
             if (session.revision == revision) session.clear()
             throw e
@@ -57,4 +161,5 @@ class WhpuExamRepository(
     }
 
     private fun key(term: WhpuTerm) = "whpu-exams:${term.year}:${term.code}"
+    private fun manualKey(term: WhpuTerm) = "whpu-manual-exams:${term.year}:${term.code}"
 }
