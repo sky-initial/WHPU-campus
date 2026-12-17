@@ -27,7 +27,10 @@ import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.zzupocket.app.data.whpu.CourseReschedule
+import com.zzupocket.app.data.whpu.CourseRescheduleEngine
 import com.zzupocket.app.data.whpu.MockWhpuScheduleProvider
+import com.zzupocket.app.data.whpu.WholeDayRescheduleMode
 import com.zzupocket.app.data.whpu.WhpuScheduleMapper
 import com.zzupocket.app.data.whpu.WhpuTerm
 import com.zzupocket.app.data.whpu.WhpuPeriodSettings
@@ -226,7 +229,8 @@ class ScheduleRepository(
         combine(
             db.courseDao().observeBySemester(semesterId),
             db.courseSessionDao().observeBySemester(semesterId),
-        ) { courses, sessions ->
+            db.kvCacheDao().observe(CourseRescheduleEngine.kvKey(semesterId)),
+        ) { courses, sessions, _ ->
             buildCourses(courses, sessions.map { it.toDomain() }.withOverrides(semesterId))
                 .withNameOverrides(semesterId)
         }
@@ -426,6 +430,7 @@ class ScheduleRepository(
     suspend fun sessionsOfWeek(semesterId: Int, weekIndex: Int): List<Session> =
         db.courseSessionDao().bySemester(semesterId)
             .map { it.toDomain() }
+            .withOverrides(semesterId)
             .filter { it.weekIndex == weekIndex }
 
     /**
@@ -436,7 +441,10 @@ class ScheduleRepository(
         db.courseSessionDao().bySemester(semesterId).map { it.toDomain() }.withOverrides(semesterId)
 
     fun observeSessionsOfWeek(semesterId: Int, weekIndex: Int): Flow<List<Session>> =
-        db.courseSessionDao().observeBySemester(semesterId).map { list ->
+        combine(
+            db.courseSessionDao().observeBySemester(semesterId),
+            db.kvCacheDao().observe(CourseRescheduleEngine.kvKey(semesterId)),
+        ) { list, _ ->
             list.map { it.toDomain() }.withOverrides(semesterId).filter { it.weekIndex == weekIndex }
         }
 
@@ -719,8 +727,11 @@ class ScheduleRepository(
             db.courseDao().deleteBySemester(semesterId)
             db.timetableSyncDao().clearTerm(source, semesterId)
             db.kvCacheDao().remove("whpu-practice:$source:$semesterId")
-            // 学校课程的显示修改随对应学校缓存一起清理。
-            if (source != SOURCE_CUSTOM) db.displayOverrideDao().deleteBySemester(semesterId)
+            // 学校课程的显示修改与调课记录随对应学校缓存一起清理。
+            if (source != SOURCE_CUSTOM) {
+                db.displayOverrideDao().deleteBySemester(semesterId)
+                db.kvCacheDao().remove(CourseRescheduleEngine.kvKey(semesterId))
+            }
         }
     }
 
@@ -791,15 +802,110 @@ class ScheduleRepository(
     suspend fun clearDisplayOverrides(semesterId: Int, courseCode: String) =
         db.displayOverrideDao().deleteByCourse(semesterId, courseCode)
 
+    // ── 本地调课 / 停课 / 按天批量调休 ─────────────────────────────────
+
+    suspend fun reschedules(semesterId: Int): List<CourseReschedule> =
+        reschedulesOrNull(semesterId).orEmpty()
+
+    suspend fun saveReschedule(
+        semesterId: Int,
+        reschedule: CourseReschedule,
+    ): List<CourseReschedule> = db.withTransaction {
+        val current = reschedules(semesterId)
+        val updated = CourseRescheduleEngine.upsertSingle(current, reschedule)
+        writeReschedules(semesterId, updated)
+        updated
+    }
+
+    suspend fun applyWholeDayReschedule(
+        semesterId: Int,
+        fromWeek: Int,
+        fromWeekday: Int,
+        toWeek: Int,
+        toWeekday: Int,
+        mode: WholeDayRescheduleMode,
+        note: String? = null,
+    ): Int = db.withTransaction {
+        val rawSessions = db.courseSessionDao().bySemester(semesterId).map { it.toDomain() }
+        val ovs = overridesOrNull(semesterId)
+        val namedRaw = if (ovs.isNullOrEmpty()) rawSessions else applyDisplayOverrides(rawSessions, ovs)
+        val current = reschedules(semesterId)
+        val (updated, affected) = CourseRescheduleEngine.buildWholeDayAdjustment(
+            rawSessions = namedRaw,
+            existing = current,
+            fromWeek = fromWeek,
+            fromWeekday = fromWeekday,
+            toWeek = toWeek,
+            toWeekday = toWeekday,
+            mode = mode,
+            note = note,
+        )
+        if (affected > 0) writeReschedules(semesterId, updated)
+        affected
+    }
+
+    suspend fun removeReschedule(semesterId: Int, rescheduleId: String): List<CourseReschedule> =
+        db.withTransaction {
+            val updated = CourseRescheduleEngine.removeById(reschedules(semesterId), rescheduleId)
+            writeReschedules(semesterId, updated)
+            updated
+        }
+
+    suspend fun removeRescheduleBatch(semesterId: Int, batchId: String): List<CourseReschedule> =
+        db.withTransaction {
+            val updated = CourseRescheduleEngine.removeByBatch(reschedules(semesterId), batchId)
+            writeReschedules(semesterId, updated)
+            updated
+        }
+
+    suspend fun clearReschedules(semesterId: Int) {
+        db.kvCacheDao().remove(CourseRescheduleEngine.kvKey(semesterId))
+    }
+
+    private suspend fun writeReschedules(semesterId: Int, list: List<CourseReschedule>) {
+        val key = CourseRescheduleEngine.kvKey(semesterId)
+        if (list.isEmpty()) {
+            db.kvCacheDao().remove(key)
+        } else {
+            db.kvCacheDao().put(
+                KvCacheEntity(
+                    key = key,
+                    payload = CourseRescheduleEngine.encode(list),
+                    fetchedAt = System.currentTimeMillis(),
+                    ttlSeconds = 0L,
+                ),
+            )
+        }
+    }
+
+    private suspend fun reschedulesOrNull(semesterId: Int): List<CourseReschedule>? =
+        runCatching {
+            val raw = db.kvCacheDao().get(CourseRescheduleEngine.kvKey(semesterId))?.payload
+            CourseRescheduleEngine.decode(raw)
+        }.getOrNull()
+
     private suspend fun overridesOrNull(semesterId: Int): List<DisplayOverrideEntity>? =
         runCatching { db.displayOverrideDao().bySemester(semesterId) }.getOrNull()
 
     private suspend fun List<Session>.withOverrides(semesterId: Int): List<Session> {
-        val timed = if (WhpuTerm.fromSemesterId(semesterId) != null)
-            WhpuPeriodSettings.apply(this, periodsForSemester(semesterId)) else this
-        val ovs = overridesOrNull(semesterId) ?: return timed
-        if (ovs.isEmpty()) return timed
-        return applyDisplayOverrides(timed, ovs)
+        val ovs = overridesOrNull(semesterId)
+        val withDisplay = if (ovs.isNullOrEmpty()) this else applyDisplayOverrides(this, ovs)
+        val reschedules = reschedulesOrNull(semesterId)
+        val periods = if (!reschedules.isNullOrEmpty() || WhpuTerm.fromSemesterId(semesterId) != null) {
+            periodsForSemester(semesterId)
+        } else {
+            emptyList()
+        }
+        val withReschedules = if (reschedules.isNullOrEmpty()) {
+            withDisplay
+        } else {
+            CourseRescheduleEngine.apply(withDisplay, reschedules, periods)
+        }
+        return if (WhpuTerm.fromSemesterId(semesterId) != null) {
+            WhpuPeriodSettings.apply(withReschedules, periods)
+        } else {
+            withReschedules
+        }
     }
 
     /** 课程名覆盖作用于 [Course.nameZh]（详情页/总览的标题） */
