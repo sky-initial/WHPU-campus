@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
@@ -145,8 +147,38 @@ class DisplaySettingsViewModel : ViewModel() {
     private val _week = kotlinx.coroutines.flow.MutableStateFlow(WeekUi())
     val week: StateFlow<WeekUi> = _week
 
+    private val _previewBlocks = kotlinx.coroutines.flow.MutableStateFlow<List<PreviewCourseBlock>>(emptyList())
+    val previewBlocks: StateFlow<List<PreviewCourseBlock>> = _previewBlocks
+
     init {
-        viewModelScope.launch { refreshWeek() }
+        viewModelScope.launch {
+            refreshWeek()
+            loadPreviewBlocks()
+        }
+    }
+
+    private suspend fun loadPreviewBlocks() {
+        val semesterId = currentSemesterId() ?: return
+        val sessions = runCatching { scheduleRepo.sessionsOfSemester(semesterId) }.getOrDefault(emptyList())
+        if (sessions.isEmpty()) return
+        val targetWeek = _week.value.currentWeek?.takeIf { w -> sessions.any { it.weekIndex == w } }
+            ?: sessions.firstOrNull { it.weekIndex > 0 }?.weekIndex
+        val picked = sessions
+            .filter { it.weekday in 1..7 && it.startUnit >= 1 && it.endUnit >= it.startUnit }
+            .filter { targetWeek == null || it.weekIndex == targetWeek }
+            .distinctBy { Triple(it.weekday, it.startUnit, it.endUnit) }
+            .take(12)
+            .map { s ->
+                PreviewCourseBlock(
+                    title = s.courseName,
+                    room = s.roomText.orEmpty(),
+                    weekday = s.weekday,
+                    startUnit = s.startUnit,
+                    endUnit = s.endUnit,
+                    colorKey = s.courseCode.ifBlank { s.courseName },
+                )
+            }
+        _previewBlocks.value = picked
     }
 
     /** 当前该编辑哪个学期：有本科学期就用它，否则当成研究生（合成学期 id） */
@@ -265,7 +297,7 @@ class DisplaySettingsViewModel : ViewModel() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DisplaySettingsScreen(
     onBack: () -> Unit,
@@ -278,12 +310,26 @@ fun DisplaySettingsScreen(
 ) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val week by vm.week.collectAsStateWithLifecycle()
+    val previewBlocks by vm.previewBlocks.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var showFullScreenPreview by rememberSaveable { mutableStateOf(false) }
     val background = rememberScheduleBackground(
         context = context,
         path = prefs.backgroundPath,
         version = prefs.backgroundVersion,
     )
+    if (showFullScreenPreview && background != null) {
+        FullScreenBackgroundPreviewDialog(
+            image = background,
+            prefs = prefs,
+            blocks = previewBlocks,
+            onOpacityChange = vm::setBackgroundOpacity,
+            onBlurChange = vm::setBackgroundBlur,
+            onScrimChange = vm::setBackgroundScrim,
+            onNavBarTransparentChange = vm::setWallpaperNavBar,
+            onDismiss = { showFullScreenPreview = false },
+        )
+    }
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) onOpenCrop(uri) }
@@ -413,14 +459,11 @@ fun DisplaySettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (background != null) {
-                        Image(
-                            bitmap = background,
-                            contentDescription = "当前的课表背景",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                        ScheduleBackgroundPreviewCard(
+                            image = background,
+                            prefs = prefs,
+                            blocks = previewBlocks,
+                            onOpenFullScreen = { showFullScreenPreview = true },
                         )
                     } else {
                         Text(
@@ -430,7 +473,10 @@ fun DisplaySettingsScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Button(
                             onClick = {
                                 pickImage.launch(
@@ -443,6 +489,7 @@ fun DisplaySettingsScreen(
 
                         if (background != null) {
                             OutlinedButton(onClick = onRecrop) { Text("重新裁剪") }
+                            OutlinedButton(onClick = { showFullScreenPreview = true }) { Text("全屏预览调节") }
                         }
                     }
 
