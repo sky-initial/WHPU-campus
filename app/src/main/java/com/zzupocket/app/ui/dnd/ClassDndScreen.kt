@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import com.zzupocket.app.core.AppGraph
+import com.zzupocket.app.dnd.CLASS_REMINDER_LEAD_OPTIONS
 import com.zzupocket.app.dnd.ClassDndSettings
 import kotlinx.coroutines.launch
 
@@ -38,11 +39,14 @@ fun ClassDndScreen(onBack: () -> Unit) {
     var policyAccess by remember { mutableStateOf(controller.hasPolicyAccess()) }
     var exactAccess by remember { mutableStateOf(controller.hasExactAlarmAccess()) }
     var countdownAccess by remember { mutableStateOf(controller.hasCountdownNotifications()) }
+    var promotedAccess by remember { mutableStateOf(controller.canPostPromotedNotifications()) }
     var systemFilter by remember { mutableIntStateOf(controller.systemInterruptionFilter()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var testMessage by remember { mutableStateOf<String?>(null) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         countdownAccess = controller.hasCountdownNotifications()
+        promotedAccess = controller.canPostPromotedNotifications()
         scope.launch { controller.refresh() }
     }
     DisposableEffect(context, controller) {
@@ -59,6 +63,7 @@ fun ClassDndScreen(onBack: () -> Unit) {
         policyAccess = controller.hasPolicyAccess()
         exactAccess = controller.hasExactAlarmAccess()
         countdownAccess = controller.hasCountdownNotifications()
+        promotedAccess = controller.canPostPromotedNotifications()
         systemFilter = controller.systemInterruptionFilter()
         scope.launch { controller.refresh() }
     }
@@ -132,9 +137,62 @@ fun ClassDndScreen(onBack: () -> Unit) {
                     }
                 })
             }
-            Text("上课前 10 分钟显示倒计时，上课后切换为下课倒计时。支持实时通知的设备可在状态栏或灵动岛显示，也可在通知栏查看。")
+            Text("上课前 ${prefs.reminderLeadMinutes} 分钟显示课程时间、教室与倒计时，上课后切换为下课进度；支持在通知中一键预约本节免打扰。")
+            Text("提前提醒时间", style = MaterialTheme.typography.labelLarge)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                CLASS_REMINDER_LEAD_OPTIONS.forEachIndexed { index, minutes ->
+                    SegmentedButton(
+                        selected = prefs.reminderLeadMinutes == minutes,
+                        onClick = { scope.launch { controller.setReminderLeadMinutes(minutes) } },
+                        shape = SegmentedButtonDefaults.itemShape(index, CLASS_REMINDER_LEAD_OPTIONS.size),
+                    ) { Text("${minutes}分") }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 36) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                )
+                            }.onFailure { openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (promotedAccess) "灵动岛 / 实时通知：已授权" else "授予灵动岛 / 实时通知权限")
+                }
+                if (!promotedAccess) {
+                    Text(
+                        "Android 16 设备需在系统通知设置中允许「实时更新 / 流体云」提升，否则倒计时仅显示在通知栏。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { testMessage = controller.showTestCountdown(inClass = false) },
+                    modifier = Modifier.weight(1f),
+                ) { Text("测试课前灵动岛") }
+                OutlinedButton(
+                    onClick = { testMessage = controller.showTestCountdown(inClass = true) },
+                    modifier = Modifier.weight(1f),
+                ) { Text("测试课中") }
+            }
+            testMessage?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { controller.clearTestCountdown(); testMessage = null }) { Text("清除测试通知") }
+            }
             if (prefs.reminderEnabled && !countdownAccess) {
-                Text("请在系统设置中允许 WHPU Pocket 和上课倒计时通知。")
+                Text("请在系统设置中允许 WHPU Pocket 和上课实时提醒通知。")
                 OutlinedButton(onClick = {
                     runCatching {
                         context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,9 @@ data class ClassDndSettings(
     val reminderEnabled: Boolean = false,
     val hiddenClassStart: Long? = null,
     val useSystemAlarmClock: Boolean = false,
+    val reminderLeadMinutes: Int = 15,
+    val bookedDndClassStart: Long? = null,
+    val skippedDndClassStart: Long? = null,
 )
 
 class ClassDndStore(private val data: DataStore<Preferences>) {
@@ -27,13 +31,28 @@ class ClassDndStore(private val data: DataStore<Preferences>) {
     private val reminderKey = booleanPreferencesKey("reminder_enabled")
     private val hiddenKey = longPreferencesKey("hidden_class_start")
     private val alarmClockKey = booleanPreferencesKey("use_system_alarm_clock")
+    private val leadMinutesKey = intPreferencesKey("reminder_lead_minutes")
+    private val bookedDndKey = longPreferencesKey("booked_dnd_class_start")
+    private val skippedDndKey = longPreferencesKey("skipped_dnd_class_start")
     val flow = data.data.map {
-        ClassDndSettings(it[enabledKey] ?: false, it[ruleKey], it[reminderKey] ?: false,
-            it[hiddenKey], it[alarmClockKey] ?: false)
+        ClassDndSettings(
+            enabled = it[enabledKey] ?: false,
+            ruleId = it[ruleKey],
+            reminderEnabled = it[reminderKey] ?: false,
+            hiddenClassStart = it[hiddenKey],
+            useSystemAlarmClock = it[alarmClockKey] ?: false,
+            reminderLeadMinutes = (it[leadMinutesKey] ?: 15).coerceIn(5, 60),
+            bookedDndClassStart = it[bookedDndKey],
+            skippedDndClassStart = it[skippedDndKey],
+        )
     }
     suspend fun current() = flow.first()
     suspend fun save(enabled: Boolean, ruleId: String?) {
-        data.edit { it[enabledKey] = enabled; if (ruleId == null) it.remove(ruleKey) else it[ruleKey] = ruleId }
+        data.edit {
+            it[enabledKey] = enabled
+            if (ruleId == null) it.remove(ruleKey) else it[ruleKey] = ruleId
+            if (!enabled) it.remove(skippedDndKey)
+        }
     }
     suspend fun setReminder(enabled: Boolean) {
         data.edit { it[reminderKey] = enabled; it.remove(hiddenKey) }
@@ -43,5 +62,14 @@ class ClassDndStore(private val data: DataStore<Preferences>) {
     }
     suspend fun setUseSystemAlarmClock(enabled: Boolean) {
         data.edit { it[alarmClockKey] = enabled }
+    }
+    suspend fun setReminderLeadMinutes(minutes: Int) {
+        data.edit { it[leadMinutesKey] = minutes.coerceIn(5, 60) }
+    }
+    suspend fun setBookedDndClassStart(start: Long?) {
+        data.edit { if (start == null) it.remove(bookedDndKey) else it[bookedDndKey] = start }
+    }
+    suspend fun setSkippedDndClassStart(start: Long?) {
+        data.edit { if (start == null) it.remove(skippedDndKey) else it[skippedDndKey] = start }
     }
 }

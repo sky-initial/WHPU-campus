@@ -103,6 +103,40 @@ class ClassDndPlannerTest {
         val settings = week.copy(weekOneStart = LocalDate.of(2026, 9, 6), startDay = WeekStartDay.SUNDAY)
         assertTrue(plan("2026-09-07T00:30:00Z", settings = settings).active)
     }
+    @Test fun countdownIncludesLessonMetadataProgressAndCustomLeadMinutes() {
+        val row = lesson(from = "18:15", until = "20:50").copy(
+            courseName = "声乐基础（通识）",
+            campusText = "金银湖",
+            roomText = "网上学习13",
+        )
+        val before = at("2026-09-07T09:59:00Z") // 17:59 Beijing time (16 minutes before 18:15)
+        val planned = plan(before.toString(), listOf(row))
+        val target = planned.nextLesson(before)!!
+        assertEquals("声乐基础（通识）", target.courseName)
+        assertEquals("金银湖 网上学习13", target.location)
+        assertEquals("18:15-20:50", target.timeRangeText)
+        assertNull(target.countdownAt(before, leadMinutes = 15))
+        val upcoming = target.countdownAt(before, leadMinutes = 20)!!
+        assertEquals("18:15-20:50 金银湖 网上学习13", upcoming.titleText())
+        assertEquals("声乐基础（通识） · 16分钟后上课", upcoming.subtitleText(before))
+        assertEquals("16分上课", upcoming.shortChipText(before))
+        assertEquals(200, upcoming.progress(before))
+        val midClass = at("2026-09-07T11:32:30Z") // midpoint of 18:15-20:50
+        val ongoing = target.countdownAt(midClass, leadMinutes = 20)!!
+        assertTrue(ongoing.inClass)
+        assertEquals(500, ongoing.progress(midClass))
+    }
+
+    @Test fun touchingDistinctLessonsMergeForDndButStaySeparateForCountdown() {
+        val a = lesson("a", from = "08:00", until = "09:00").copy(courseName = "高等数学", roomText = "教101")
+        val b = lesson("b", from = "09:00", until = "10:00").copy(courseName = "大学物理", roomText = "教202")
+        val planned = plan("2026-09-07T00:30:00Z", listOf(a, b))
+        assertEquals(1, planned.intervals.size)
+        assertEquals(2, planned.lessons.size)
+        assertEquals("高等数学", planned.nextLesson(at("2026-09-07T00:30:00Z"))!!.courseName)
+        assertEquals("大学物理", planned.nextLesson(at("2026-09-07T01:05:00Z"))!!.courseName)
+    }
+
     @Test fun nextSemesterCourseCanBeScheduledBeforeItsFirstWeek() {
         assertEquals(at("2026-09-07T00:00:00Z"), plan("2026-08-01T00:00:00Z").nextBoundary)
     }

@@ -41,9 +41,11 @@ class ClassDndController(
     private val conditionId = Uri.parse("condition://${context.packageName}/class-dnd")
     private val _status = MutableStateFlow("尚未开启")
     val status = _status.asStateFlow()
+    @Volatile private var testDndOn = false
     fun hasPolicyAccess() = notifications.isNotificationPolicyAccessGranted
     fun hasExactAlarmAccess() = alarms.canScheduleExactAlarms()
     fun hasCountdownNotifications() = countdown.canPost()
+    fun canPostPromotedNotifications() = countdown.canPostPromoted()
     fun systemInterruptionFilter() = notifications.currentInterruptionFilter
 
     fun observe(scope: CoroutineScope) {
@@ -84,14 +86,107 @@ class ClassDndController(
         refresh()
     }
 
+    suspend fun setReminderLeadMinutes(minutes: Int) {
+        store.setReminderLeadMinutes(minutes)
+        refresh()
+    }
+
     suspend fun setUseSystemAlarmClock(enabled: Boolean) {
         store.setUseSystemAlarmClock(enabled)
         refresh()
     }
 
+    suspend fun bookDndForLesson(start: Long) = mutex.withLock {
+        if (!hasPolicyAccess() || !hasExactAlarmAccess()) return@withLock
+        val settings = store.current()
+        if (settings.enabled) {
+            if (settings.skippedDndClassStart == start) store.setSkippedDndClassStart(null)
+            reconcileLocked()
+            return@withLock
+        }
+        val now = Instant.now()
+        val plan = loadPlan()
+        val target = plan.nextLesson(now)
+        if (target == null || target.start.toEpochMilli() != start) return@withLock
+        var id = settings.ruleId
+        val existing = id?.let(notifications::getAutomaticZenRule)
+        if (existing == null || !existing.isEnabled) {
+            if (id != null) notifications.removeAutomaticZenRule(id)
+            @Suppress("DEPRECATION")
+            val rule = AutomaticZenRule("WHPU 上课免打扰", null,
+                ComponentName(context, MainActivity::class.java), conditionId,
+                ZenPolicy.Builder().allowAlarms(true).build(), NotificationManager.INTERRUPTION_FILTER_PRIORITY, true)
+            id = notifications.addAutomaticZenRule(rule)
+            store.save(false, id)
+        }
+        store.setBookedDndClassStart(start)
+        reconcileLocked()
+    }
+
+    suspend fun cancelBookedDnd(start: Long? = null) = mutex.withLock {
+        val settings = store.current()
+        if (settings.enabled) {
+            if (start != null) store.setSkippedDndClassStart(start)
+            reconcileLocked()
+            return@withLock
+        }
+        store.setBookedDndClassStart(null)
+        if (settings.ruleId != null && hasPolicyAccess()) {
+            notifications.removeAutomaticZenRule(settings.ruleId)
+            store.save(false, null)
+        }
+        reconcileLocked()
+    }
+
+    fun showTestCountdown(inClass: Boolean): String {
+        if (!countdown.canPost()) return "请先授予通知权限。"
+        val now = Instant.now()
+        val lead = 15L
+        val lesson = if (inClass) {
+            val start = now.minusSeconds(15 * 60)
+            val end = now.plusSeconds(30 * 60)
+            ClassInterval(start, end, courseName = "声乐基础（测试）", location = "金银湖 网上学习13", timeRangeText = "18:15-20:50")
+        } else {
+            val start = now.plusSeconds(14 * 60)
+            val end = start.plusSeconds(90 * 60)
+            ClassInterval(start, end, courseName = "声乐基础（测试）", location = "金银湖 网上学习13", timeRangeText = "18:15-20:50")
+        }
+        val action = when {
+            inClass && testDndOn -> CountdownDndAction.TURN_OFF_DND
+            inClass -> CountdownDndAction.TURN_ON_DND
+            testDndOn -> CountdownDndAction.CANCEL_BOOK
+            else -> CountdownDndAction.BOOK
+        }
+        val result = countdown.show(
+            countdown = ClassCountdown(lesson, inClass = inClass, leadMinutes = lead),
+            now = now,
+            dndAction = action,
+            canBookDirectly = true,
+            isTest = true,
+        )
+        return when {
+            !result.posted -> "发送失败，请检查系统通知权限。"
+            android.os.Build.VERSION.SDK_INT >= 36 && !result.canPostPromoted ->
+                "已发送（当前系统未允许实时通知/灵动岛提升，请在上方开启权限后重试）。"
+            android.os.Build.VERSION.SDK_INT >= 36 && result.promotableCharacteristics ->
+                "已发送，系统已识别为实时通知（退回桌面或切到其他应用可看状态栏流体云胶囊，下拉通知栏可看黑卡）。"
+            else -> "已发送测试通知，请在通知栏查看。"
+        }
+    }
+
+    fun toggleTestDnd(inClass: Boolean) {
+        testDndOn = !testDndOn
+        showTestCountdown(inClass)
+    }
+
+    fun clearTestCountdown() {
+        testDndOn = false
+        countdown.clearTest()
+    }
+
     suspend fun hideReminder(start: Long) = mutex.withLock {
         val settings = store.current()
-        if (settings.reminderEnabled && loadPlan().nextClass(Instant.now())?.start?.toEpochMilli() == start) {
+        if (settings.reminderEnabled && loadPlan().nextLesson(Instant.now())?.start?.toEpochMilli() == start) {
             store.hideReminder(start)
             countdown.show(null, Instant.now())
         }
@@ -111,38 +206,94 @@ class ClassDndController(
 
     private suspend fun reconcileLocked() {
         val settings = store.current()
-        val ruleId = resolveRule(settings)
-        val showCountdown = settings.reminderEnabled && countdown.canPost()
-        if (ruleId == null && !showCountdown) {
-            scheduleAlarms(null, null, null)
-            countdown.show(null, Instant.now())
-            return
-        }
         val plan = loadPlan()
         val now = Instant.now()
-        val lesson = plan.nextClass(now)
-        val hidden = lesson != null && lesson.start.toEpochMilli() == settings.hiddenClassStart
-        val reminderStart = lesson?.reminderStart()?.takeIf { showCountdown && !hidden && it > now }
-        val end = lesson?.end
-        val transition = if (lesson == null) plan.nextBoundary else lesson.start.takeIf { it > now }
-        scheduleAlarms(transition, end, reminderStart, settings.useSystemAlarmClock)
+        val dndLesson = plan.nextClass(now)
+        val displayLesson = plan.nextLesson(now)
+        val leadMinutes = settings.reminderLeadMinutes.toLong()
+        val bookedLesson = settings.bookedDndClassStart?.let { bookedStart ->
+            plan.lessons.firstOrNull { it.start.toEpochMilli() == bookedStart && now < it.end }
+        }
+        if (!settings.enabled && settings.bookedDndClassStart != null && bookedLesson == null) {
+            store.setBookedDndClassStart(null)
+            if (settings.ruleId != null && hasPolicyAccess()) {
+                notifications.removeAutomaticZenRule(settings.ruleId)
+                store.save(false, null)
+            }
+        }
+        val effectiveSettings = if (settings.bookedDndClassStart != null && bookedLesson == null && !settings.enabled) {
+            settings.copy(bookedDndClassStart = null, ruleId = null)
+        } else settings
+        val ruleId = resolveRule(effectiveSettings, hasBookedLesson = bookedLesson != null)
+        val showCountdown = effectiveSettings.reminderEnabled && countdown.canPost()
+        if (ruleId == null && !showCountdown) {
+            scheduleAlarms(null, null, null)
+            countdown.show(null, now)
+            return
+        }
+        val activeTarget = if (!effectiveSettings.enabled && bookedLesson != null) bookedLesson else dndLesson
+        val hidden = displayLesson != null && displayLesson.start.toEpochMilli() == effectiveSettings.hiddenClassStart
+        val reminderStart = displayLesson?.reminderStart(leadMinutes)?.takeIf { showCountdown && !hidden && it > now }
+        val nextStart = listOfNotNull(
+            activeTarget?.start?.takeIf { it > now },
+            displayLesson?.start?.takeIf { showCountdown && !hidden && it > now },
+            if (activeTarget == null && effectiveSettings.enabled) plan.nextBoundary?.takeIf { it > now } else null,
+        ).minOrNull()
+        val nextEnd = listOfNotNull(
+            activeTarget?.end?.takeIf { it > now },
+            displayLesson?.end?.takeIf { showCountdown && !hidden && it > now },
+        ).minOrNull()
+        scheduleAlarms(nextStart, nextEnd, reminderStart, effectiveSettings.useSystemAlarmClock)
+
+        val skippedCurrent = displayLesson != null &&
+            effectiveSettings.skippedDndClassStart == displayLesson.start.toEpochMilli()
+        if (effectiveSettings.skippedDndClassStart != null && !skippedCurrent &&
+            plan.lessons.none { it.start.toEpochMilli() == effectiveSettings.skippedDndClassStart && now < it.end }) {
+            store.setSkippedDndClassStart(null)
+        }
 
         if (ruleId != null) {
-            val active = lesson?.let { now >= it.start } ?: plan.active
+            val active = when {
+                skippedCurrent -> false
+                !effectiveSettings.enabled && bookedLesson != null ->
+                    now >= bookedLesson.start && now < bookedLesson.end
+                else -> dndLesson?.let { now >= it.start } ?: plan.active
+            }
             setCondition(ruleId, active)
-            val boundary = (if (active) end ?: plan.nextBoundary else transition)?.atZone(WhpuCalendar.zone)
+            val boundary = (if (active) activeTarget?.end ?: plan.nextBoundary else nextStart)
+                ?.atZone(WhpuCalendar.zone)
                 ?.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
             _status.value = when {
+                skippedCurrent -> "本节已临时关闭免打扰，下节课恢复自动调度。"
+                !effectiveSettings.enabled && bookedLesson != null && active ->
+                    "已按本节预约开启免打扰，预计 $boundary 结束（北京时间）。"
+                !effectiveSettings.enabled && bookedLesson != null ->
+                    "已预约本节免打扰：$boundary 开始（北京时间）。"
                 active -> "当前为上课时段，预计 $boundary 结束（北京时间）。"
                 boundary != null -> "等待下一次上课：$boundary（北京时间）。"
                 else -> "没有可调度的课程，请确认真实课表和第一周日期。"
             }
         }
-        countdown.show(lesson?.countdownAt(now)?.takeIf { showCountdown && !hidden }, now)
+        val activeCountdown = displayLesson?.countdownAt(now, leadMinutes)?.takeIf { showCountdown && !hidden }
+        val lessonHasDnd = (effectiveSettings.enabled && !skippedCurrent) ||
+            (bookedLesson != null && displayLesson != null && bookedLesson.start == displayLesson.start)
+        val dndAction = when {
+            activeCountdown == null -> CountdownDndAction.NONE
+            activeCountdown.inClass && lessonHasDnd -> CountdownDndAction.TURN_OFF_DND
+            activeCountdown.inClass -> CountdownDndAction.TURN_ON_DND
+            lessonHasDnd -> CountdownDndAction.CANCEL_BOOK
+            else -> CountdownDndAction.BOOK
+        }
+        countdown.show(
+            countdown = activeCountdown,
+            now = now,
+            dndAction = dndAction,
+            canBookDirectly = hasPolicyAccess() && hasExactAlarmAccess(),
+        )
     }
 
-    private suspend fun resolveRule(settings: ClassDndSettings): String? {
-        if (!settings.enabled) {
+    private suspend fun resolveRule(settings: ClassDndSettings, hasBookedLesson: Boolean = false): String? {
+        if (!settings.enabled && !hasBookedLesson) {
             if (settings.ruleId != null && hasPolicyAccess()) {
                 if (notifications.getAutomaticZenRule(settings.ruleId) == null) store.save(false, null)
                 else setCondition(settings.ruleId, false)
@@ -151,6 +302,7 @@ class ClassDndController(
             return null
         }
         if (!hasPolicyAccess() || !hasExactAlarmAccess()) {
+            if (hasBookedLesson) store.setBookedDndClassStart(null)
             disableLocked("权限不足，已暂停；授权后请重新开启。")
             return null
         }
@@ -158,6 +310,7 @@ class ClassDndController(
         val rule = id?.let(notifications::getAutomaticZenRule)
         if (rule == null || !rule.isEnabled) {
             store.save(false, if (rule == null) null else id)
+            if (hasBookedLesson) store.setBookedDndClassStart(null)
             _status.value = "系统中的上课规则已关闭或删除。"
             return null
         }
