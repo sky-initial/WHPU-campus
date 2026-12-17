@@ -143,8 +143,9 @@ fun WhpuUpdateDialog(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         r.apkSizeBytes?.takeIf { it > 0L }?.let { size ->
+                            val verifyHint = if (r.apkSha256 != null) " · 支持国内镜像加速与 SHA-256 校验" else " · 支持国内镜像加速"
                             Text(
-                                text = "安装包大小约 ${AppUpdateInstaller.formatBytes(size)}",
+                                text = "安装包大小约 ${AppUpdateInstaller.formatBytes(size)}$verifyHint",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -157,6 +158,7 @@ fun WhpuUpdateDialog(
                         when (val st = matchingDownload) {
                             is UpdateCenter.DownloadState.Downloading -> {
                                 Spacer(Modifier.height(2.dp))
+                                val routePrefix = st.sourceLabel.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
                                 if (st.totalBytes > 0L) {
                                     val progress = (st.downloadedBytes.toFloat() / st.totalBytes.toFloat())
                                         .coerceIn(0f, 1f)
@@ -166,7 +168,7 @@ fun WhpuUpdateDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                     Text(
-                                        text = "已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)} / " +
+                                        text = "${routePrefix}已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)} / " +
                                             "${AppUpdateInstaller.formatBytes(st.totalBytes)}（$pct%）",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -174,7 +176,7 @@ fun WhpuUpdateDialog(
                                 } else {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     Text(
-                                        text = "已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)}…",
+                                        text = "${routePrefix}已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)}…",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -261,22 +263,25 @@ fun WhpuUpdateDialog(
 
                     is UpdateCenter.DownloadState.Error -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(onClick = { openUrl(r.downloadUrl ?: r.pageUrl) }) { Text("浏览器下载") }
+                            TextButton(onClick = { openUrl(r.pageUrl) }) { Text("发布页") }
                             Button(onClick = {
                                 installHint = null
-                                UpdateCenter.startDownload(context, r)
+                                UpdateCenter.startDownload(context, r, preferMirror = true)
                             }) { Text("重试下载") }
                         }
                     }
 
                     null, UpdateCenter.DownloadState.Idle -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(onClick = { openUrl(r.pageUrl) }) { Text("发布页") }
                             if (r.downloadUrl != null) {
+                                TextButton(onClick = {
+                                    installHint = null
+                                    UpdateCenter.startDownload(context, r, preferMirror = false)
+                                }) { Text("直连下载") }
                                 Button(onClick = {
                                     installHint = null
-                                    UpdateCenter.startDownload(context, r)
-                                }) { Text("立即更新") }
+                                    UpdateCenter.startDownload(context, r, preferMirror = true)
+                                }) { Text("加速更新") }
                             } else {
                                 Button(onClick = { openUrl(r.pageUrl) }) { Text("前往下载") }
                             }
