@@ -17,6 +17,14 @@ class ClassDndReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     ClassCountdownNotification.ACTION_HIDE ->
                         intent.data?.lastPathSegment?.toLongOrNull()?.let { controller.hideReminder(it) }
+                    ClassCountdownNotification.ACTION_BOOK_DND ->
+                        intent.data?.lastPathSegment?.toLongOrNull()?.let { controller.bookDndForLesson(it) }
+                    ClassCountdownNotification.ACTION_CANCEL_BOOK_DND ->
+                        controller.cancelBookedDnd(intent.data?.lastPathSegment?.toLongOrNull())
+                    ClassCountdownNotification.ACTION_CLEAR_TEST ->
+                        controller.clearTestCountdown()
+                    ClassCountdownNotification.ACTION_TOGGLE_TEST_DND ->
+                        controller.toggleTestDnd(intent.data?.lastPathSegment == "1")
                     ClassCountdownNotification.ACTION_DISMISS -> {
                         val parts = intent.data?.pathSegments.orEmpty()
                         val start = parts.getOrNull(0)?.toLongOrNull()
