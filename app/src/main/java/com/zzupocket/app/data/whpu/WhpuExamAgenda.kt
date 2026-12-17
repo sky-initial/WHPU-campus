@@ -41,4 +41,12 @@ object WhpuExamAgenda {
             if (end <= start) null else WhpuExamTime(date, start, end)
         } catch (_: DateTimeException) { null }
     }
+
+    fun formatTime(date: LocalDate, start: LocalTime, end: LocalTime): String {
+        require(end > start) { "结束时间必须晚于开始时间" }
+        return "%04d-%02d-%02d(%02d:%02d-%02d:%02d)".format(
+            date.year, date.monthValue, date.dayOfMonth,
+            start.hour, start.minute, end.hour, end.minute,
+        )
+    }
 }

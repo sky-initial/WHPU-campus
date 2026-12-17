@@ -16,7 +16,10 @@ data class WhpuExam(
     val retake: String?,
     val assessment: String?,
     val mode: String?,
-)
+    val manualId: String? = null,
+) {
+    val isManual: Boolean get() = manualId != null
+}
 
 data class WhpuExams(val term: WhpuTerm, val account: WhpuAccountId, val exams: List<WhpuExam>)
 data class WhpuExamsSnapshot(val term: WhpuTerm, val exams: List<WhpuExam>, val fetchedAt: Long)
