@@ -3,6 +3,7 @@ package com.zzupocket.app.data.whpu
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object WhpuWebPolicy {
+    const val CAS_LOGIN = "https://cas.whpu.edu.cn/authserver/login?service=http://jwglxt.whpu.edu.cn/sso/jziotlogin"
     const val LOGIN = "https://jwglxt.whpu.edu.cn/xtgl/login_slogin.html"
     const val SCHEDULE = "https://jwglxt.whpu.edu.cn/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151"
     const val GRADES = "https://jwglxt.whpu.edu.cn/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005"
@@ -28,4 +29,9 @@ object WhpuWebPolicy {
         return parsed.newBuilder().scheme("https").port(443).build().toString()
     }
     fun isAcademic(url: String): Boolean = allows(url) && url.toHttpUrlOrNull()?.host == "jwglxt.whpu.edu.cn"
+}
+
+enum class WhpuLoginEntry(val label: String, val url: String) {
+    CAS("统一身份认证", WhpuWebPolicy.CAS_LOGIN),
+    ACADEMIC("教学服务管理平台", WhpuWebPolicy.LOGIN),
 }
