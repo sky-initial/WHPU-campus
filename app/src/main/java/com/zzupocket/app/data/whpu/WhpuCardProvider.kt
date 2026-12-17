@@ -20,24 +20,43 @@ class WhpuCardSession {
     private val mutex = Mutex()
     private var authorization: String? = null
     private var userAgent: String? = null
+    private var origin: String = WhpuCardWebHandoff.DEFAULT_ORIGIN
     private var revision = 0L
+    private val observedFeeItems = linkedMapOf<String, String>()
+
+    fun recordObservedFeeItem(feeItemId: String, name: String) {
+        if (feeItemId.toLongOrNull()?.let { it > 0 } != true) return
+        val label = name.trim().ifBlank { "电费分组 #$feeItemId" }
+        synchronized(observedFeeItems) {
+            observedFeeItems[feeItemId] = label
+        }
+    }
+
+    fun observedFeeItems(): List<WhpuElectricityFeeItem> = synchronized(observedFeeItems) {
+        observedFeeItems.entries.map { WhpuElectricityFeeItem(it.key, it.value, dynamic = true) }
+    }
 
     suspend fun accept(token: String, tokenType: String = "bearer", userAgent: String,
+        origin: String = WhpuCardWebHandoff.DEFAULT_ORIGIN,
         expectedRevision: Long? = null, isCurrent: () -> Boolean = { true }) = mutex.withLock {
         require(token.isNotBlank() && token.none { it.isWhitespace() || it.isISOControl() })
         require(tokenType.equals("bearer", ignoreCase = true))
         require(userAgent.isNotBlank() && '\r' !in userAgent && '\n' !in userAgent)
+        val normalizedOrigin = requireNotNull(WhpuCardWebHandoff.canonicalOrigin(origin)) { "Unsupported card origin" }
         if ((expectedRevision != null && revision != expectedRevision) || !isCurrent()) {
             throw WhpuCardException.SessionChanged()
         }
         authorization = "bearer $token"
         this.userAgent = userAgent
+        this.origin = normalizedOrigin
         revision += 1
     }
 
     suspend fun clear() = mutex.withLock {
         authorization = null
         userAgent = null
+        origin = WhpuCardWebHandoff.DEFAULT_ORIGIN
+        synchronized(observedFeeItems) { observedFeeItems.clear() }
         revision += 1
     }
 
@@ -45,13 +64,14 @@ class WhpuCardSession {
 
     internal suspend fun clearIfCurrent(expectedRevision: Long) = mutex.withLock {
         if (revision == expectedRevision) {
-            authorization = null; userAgent = null; revision += 1
+            authorization = null; userAgent = null; origin = WhpuCardWebHandoff.DEFAULT_ORIGIN; revision += 1
         }
     }
 
     internal suspend fun capture(): Lease = mutex.withLock { Lease(
         revision, authorization ?: throw WhpuCardException.SessionExpired(),
         userAgent ?: throw WhpuCardException.SessionExpired(),
+        origin,
     ) }
 
     internal suspend fun check(expectedRevision: Long) = withCurrent(expectedRevision) { }
@@ -64,7 +84,7 @@ class WhpuCardSession {
     internal suspend fun check(lease: Lease) = check(lease.revision)
 
     // Not a data class: generated toString/copy must not expose credentials.
-    internal class Lease(val revision: Long, val authorization: String, val userAgent: String)
+    internal class Lease(val revision: Long, val authorization: String, val userAgent: String, val origin: String)
 }
 
 /** Only the verified, read-only WHPU campus-card endpoints are used. No old CAS client. */
@@ -107,7 +127,7 @@ class WhpuCardProvider(
     private suspend fun get(lease: WhpuCardSession.Lease, path: String,
         query: Map<String, String> = emptyMap()): String {
         session.check(lease)
-        val url = "https://ecardapp.whpu.edu.cn".toHttpUrl().newBuilder().encodedPath(path)
+        val url = lease.origin.toHttpUrl().newBuilder().encodedPath(path)
             .addQueryParameter("synAccessSource", "h5")
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
         val request = Request.Builder().url(url.build()).get()

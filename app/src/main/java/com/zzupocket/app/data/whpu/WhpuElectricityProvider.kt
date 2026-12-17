@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
 
@@ -15,6 +16,23 @@ class WhpuElectricityProvider(
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
+
+    suspend fun verifyOwner(): WhpuCardOwner = withSession { lease ->
+        owner(lease)
+    }
+
+    suspend fun feeItems(): List<WhpuElectricityFeeItem> = withSession { lease ->
+        val observed = session.observedFeeItems()
+        val remote = runCatching {
+            WhpuElectricityParser.feeItems(send(lease, "/charge/feeitem/showFeeitem"))
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            if (err is WhpuElectricityException.SessionExpired) throw err
+            if (observed.isNotEmpty()) return@withSession observed
+            throw err
+        }
+        WhpuElectricityParser.sortFeeItems((remote + observed).distinctBy { it.feeItemId })
+    }
 
     suspend fun directory(
         feeItemId: String = WHPU_GENERAL_ELECTRICITY,
@@ -63,9 +81,16 @@ class WhpuElectricityProvider(
 
     private suspend fun send(lease: WhpuCardSession.Lease, path: String, form: FormBody? = null): String {
         session.check(lease)
-        val request = Request.Builder().url("https://ecardapp.whpu.edu.cn$path")
+        val request = Request.Builder().url("${lease.origin}$path")
             .header("synjones-auth", lease.authorization).header("User-Agent", lease.userAgent)
-            .header("Accept", "application/json").apply { if (form != null) post(form) }.build()
+            .header("Accept", "application/json")
+            .apply {
+                if (lease.origin == "https://ecardfwdt.whpu.edu.cn" && path.startsWith("/charge/")) {
+                    header("Authorization", "Basic Y2hhcmdlOmNoYXJnZV9zZWNyZXQ=")
+                    header("synAccessSource", "h5")
+                }
+                if (form != null) post(form)
+            }.build()
         val body = client.newCall(request).awaitElectricityBody()
         session.check(lease)
         return body

@@ -41,10 +41,51 @@ class WhpuElectricityViewModel(
         private set
     var picker by mutableStateOf<WhpuElectricityDirectorySnapshot?>(null)
         private set
+    var availableGroups by mutableStateOf<List<WhpuElectricityFeeItem>>(DEFAULT_ELECTRICITY_GROUPS)
+        private set
+    var groupsLoading by mutableStateOf(false)
+        private set
+    var groupsMessage by mutableStateOf<String?>(null)
+        private set
+    private var selectedGroupName: String? = null
     private var generation = 0L
     private var job: Job? = null
+    private var groupJob: Job? = null
 
-    fun startSelection(feeItemId: String = WHPU_GENERAL_ELECTRICITY) {
+    fun loadGroups() {
+        groupJob?.cancel()
+        groupsLoading = true
+        groupsMessage = null
+        groupJob = viewModelScope.launch {
+            try {
+                val discovered = provider.feeItems()
+                if (discovered.isNotEmpty()) {
+                    availableGroups = discovered
+                } else {
+                    availableGroups = DEFAULT_ELECTRICITY_GROUPS
+                    groupsMessage = "未从学校目录读到电费分组，已显示默认分组。"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WhpuElectricityException.SessionExpired) {
+                availableGroups = DEFAULT_ELECTRICITY_GROUPS
+                groupsMessage = "请先点击「学校登录 / 官方网页」登录并进入虚拟卡，再读取最新分组。"
+            } catch (_: Exception) {
+                val observed = session.observedFeeItems()
+                availableGroups = if (observed.isNotEmpty()) observed + DEFAULT_ELECTRICITY_GROUPS else DEFAULT_ELECTRICITY_GROUPS
+                groupsMessage = if (observed.isNotEmpty()) {
+                    "已加载网页中访问过的电费分组。"
+                } else {
+                    "暂未读到动态分组，可先在官方网页打开对应电费充值页后再试。"
+                }
+            } finally {
+                groupsLoading = false
+            }
+        }
+    }
+
+    fun startSelection(feeItemId: String = WHPU_GENERAL_ELECTRICITY, discoveredName: String? = null) {
+        selectedGroupName = discoveredName
         pickerOpen = true; picker = null
         loadDirectory(feeItemId, emptyList(), null)
     }
@@ -60,7 +101,7 @@ class WhpuElectricityViewModel(
         val field = current.directory.levels[current.steps.size]
         val steps = current.steps + WhpuElectricityStep(field, option)
         if (steps.size < current.directory.levels.size) loadDirectory(current.feeItemId, steps, current.owner)
-        else refresh(WhpuElectricityRoom(current.owner, current.feeItemId, steps))
+        else refresh(WhpuElectricityRoom(current.owner, current.feeItemId, steps, discoveredName = selectedGroupName))
     }
 
     private fun loadDirectory(feeItemId: String, steps: List<WhpuElectricityStep>, owner: WhpuCardOwner?) = request { revision ->
@@ -144,7 +185,7 @@ fun WhpuElectricityScreen(onBack: () -> Unit, onLogin: () -> Unit, model: WhpuEl
                     Button(onClick = { cache?.selectedRoom?.let(model::refresh) }, enabled = !model.busy && cache?.selected != null) {
                         Text(if (model.busy) "正在查询…" else "刷新所选房间")
                     }
-                    OutlinedButton(onClick = { groups = true }, enabled = !model.busy) { Text("选择房间") }
+                    OutlinedButton(onClick = { groups = true; model.loadGroups() }, enabled = !model.busy) { Text("选择房间") }
                     TextButton(onClick = openSchool, enabled = !model.busy) { Text("学校登录 / 官方网页") }
                 }
                 model.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -174,9 +215,27 @@ fun WhpuElectricityScreen(onBack: () -> Unit, onLogin: () -> Unit, model: WhpuEl
             }
         }
     }
-    if (groups) AlertDialog(onDismissRequest = { groups = false }, title = { Text("查询分组") },
-        text = { ElectricityGroupOptions { feeItemId -> groups = false; model.startSelection(feeItemId) } },
-        confirmButton = { TextButton(onClick = { groups = false }) { Text("关闭") } })
+    if (groups) AlertDialog(
+        onDismissRequest = { groups = false },
+        title = { Text("查询分组") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (model.groupsLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                model.groupsMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                ElectricityGroupOptions(
+                    items = model.availableGroups,
+                    onSelectItem = { item ->
+                        groups = false
+                        model.startSelection(item.feeItemId, if (item.dynamic) item.name else null)
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = model::loadGroups, enabled = !model.groupsLoading) { Text("刷新分组") }
+        },
+        confirmButton = { TextButton(onClick = { groups = false }) { Text("关闭") } },
+    )
 
     if (model.pickerOpen) {
         val current = model.picker
@@ -210,10 +269,23 @@ fun WhpuElectricityScreen(onBack: () -> Unit, onLogin: () -> Unit, model: WhpuEl
 }
 
 @Composable
-internal fun ElectricityGroupOptions(onSelect: (String) -> Unit) {
+internal fun ElectricityGroupOptions(
+    onSelect: (String) -> Unit,
+) = ElectricityGroupOptions(
+    items = DEFAULT_ELECTRICITY_GROUPS,
+    onSelectItem = { onSelect(it.feeItemId) },
+)
+
+@Composable
+internal fun ElectricityGroupOptions(
+    items: List<WhpuElectricityFeeItem>,
+    onSelectItem: (WhpuElectricityFeeItem) -> Unit,
+) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onSelect(WHPU_GENERAL_ELECTRICITY) }, modifier = Modifier.fillMaxWidth()) { Text("其他楼栋") }
-        Button(onClick = { onSelect(WHPU_JINYINHU_LIGHTING) }, modifier = Modifier.fillMaxWidth()) { Text("金银湖 6、7、8 栋照明") }
-        Button(onClick = { onSelect(WHPU_CHANGQING_JINHU_ELECTRICITY) }, modifier = Modifier.fillMaxWidth()) { Text("常青 1 号楼、金湖 10、11 栋") }
+        items.forEach { item ->
+            Button(onClick = { onSelectItem(item) }, modifier = Modifier.fillMaxWidth()) {
+                Text(item.name)
+            }
+        }
     }
 }

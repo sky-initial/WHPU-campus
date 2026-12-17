@@ -211,5 +211,37 @@ class WhpuElectricityProviderTest {
         assertFalse(failure.toString().contains("private-network"))
     }
 
+    @Test fun ecardfwdtChargeRequestsIncludeOfficialClientAuthorizationHeader() = runTest {
+        val requests = mutableListOf<Request>()
+        val fwdtSession = WhpuCardSession().apply {
+            accept("synthetic-electricity", userAgent = "test Android Mobile", origin = "https://ecardfwdt.whpu.edu.cn")
+        }
+        val provider = WhpuElectricityProvider(fwdtSession, client { requests += it; 200 to response(it) })
+        assertEquals(WhpuCardOwner("101"), provider.verifyOwner())
+        provider.directory()
+        val chargePost = requests.single { it.url.encodedPath == "/charge/feeitem/getThirdData" }
+        assertEquals("ecardfwdt.whpu.edu.cn", chargePost.url.host)
+        assertEquals("Basic Y2hhcmdlOmNoYXJnZV9zZWNyZXQ=", chargePost.header("Authorization"))
+        assertEquals("h5", chargePost.header("synAccessSource"))
+        val userGet = requests.first { it.url.encodedPath == "/berserker-base/user" }
+        assertNull(userGet.header("Authorization"))
+    }
+
+    @Test fun feeItemsCombinesRemoteListAndObservedChargeUrlIds() = runTest {
+        assertEquals("305", WhpuCardWebHandoff.extractObservedFeeItemId("https://ecardfwdt.whpu.edu.cn/charge-app/#/pays?id=305"))
+        assertEquals("412", WhpuCardWebHandoff.extractObservedFeeItemId("https://ecardfwdt.whpu.edu.cn/charge-app/?feeitemid=412"))
+        assertNull(WhpuCardWebHandoff.extractObservedFeeItemId("https://evil.example/charge-app/?id=305"))
+
+        val fwdtSession = WhpuCardSession().apply {
+            accept("synthetic-electricity", userAgent = "test Android Mobile", origin = "https://ecardfwdt.whpu.edu.cn")
+            recordObservedFeeItem("308", "其它楼栋电费充值")
+        }
+        val provider = WhpuElectricityProvider(fwdtSession, client {
+            200 to """{"code":200,"list":[{"feeitemid":305,"name":"金银湖电费"}]}"""
+        })
+        val items = provider.feeItems()
+        assertEquals(listOf("308", "305"), items.map { it.feeItemId })
+    }
+
     private fun fields(body: FormBody) = (0 until body.size).associate { body.name(it) to body.value(it) }
 }
