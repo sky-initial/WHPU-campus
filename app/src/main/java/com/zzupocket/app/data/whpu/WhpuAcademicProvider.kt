@@ -91,9 +91,9 @@ class WhpuAcademicProvider(
     client: OkHttpClient = OkHttpClient(),
     private val userAgent: () -> String? = { null },
 ) : WhpuScheduleProvider {
-    private val client = client.newBuilder().cookieJar(session).followRedirects(false)
+    private val client = client.newBuilder().withWhpuPreferIpv4Dns(client).cookieJar(session).followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false).build()
+        .retryOnConnectionFailure(true).build()
 
     private fun call(term: WhpuTerm): Call {
         val snapshot = (session as? WhpuSessionManager)?.snapshot()

@@ -17,9 +17,9 @@ internal class WhpuAcademicQuery(
     private val identityEndpoint: String = WhpuWebPolicy.SCHEDULE,
 ) {
     private val snapshot = session.snapshot()
-    private val http = client.newBuilder().cookieJar(snapshot).followRedirects(false)
+    private val http = client.newBuilder().withWhpuPreferIpv4Dns(client).cookieJar(snapshot).followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false).build()
+        .retryOnConnectionFailure(true).build()
 
     suspend fun post(url: String, form: FormBody, referer: String): String {
         val request = Request.Builder().url(url).post(form)
