@@ -112,7 +112,7 @@ fun WhpuExamScreen(onBack: () -> Unit, onLogin: () -> Unit, preferCurrentTerm: B
                         message = "已更新手动考试「$name」。"
                     } else {
                         repository.addManualExam(term, name, date, start, end, location, campus, remark)
-                        message = "已添加手动考试「$name」，同步显示在今日页与小组件。"
+                        message = "已添加手动考试「$name」，已同步显示在课表、今日页与考前提醒/免打扰。"
                     }
                     runCatching { Widgets.refreshAll(context) }
                     showAddDialog = false

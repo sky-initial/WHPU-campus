@@ -470,6 +470,14 @@ fun ScheduleScreen(
         )
     }
 
+    state.detailExam?.let { exam ->
+        ExamBlockDetailSheet(
+            exam = exam,
+            onDismiss = vm::closeExamDetail,
+            onDeleteManual = if (exam.isManual) vm::deleteManualExamFromSchedule else null,
+        )
+    }
+
     if (state.planEditorOpen) {
         PlanEditDialog(
             initial = state.editingPlan,
@@ -817,7 +825,10 @@ private fun DayColumn(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         var unit = 1
         while (unit <= 10) {
-            val session = sessions.firstOrNull { it.weekday == day && unit in it.startUnit..it.endUnit }
+            val candidates = sessions.filter { it.weekday == day && unit in it.startUnit..it.endUnit }
+            val session = candidates.firstOrNull {
+                it.source == com.zzupocket.app.data.whpu.WhpuExamAgenda.SOURCE_EXAM
+            } ?: candidates.firstOrNull()
             if (session == null) {
                 Box(Modifier.fillMaxWidth().height(cellH))
                 unit += 1
@@ -852,7 +863,9 @@ private fun CourseBlock(
     live: Boolean,
     onClick: (Session) -> Unit,
 ) {
+    val isExam = session.source == com.zzupocket.app.data.whpu.WhpuExamAgenda.SOURCE_EXAM
     val bg = when {
+        isExam -> MaterialTheme.colorScheme.errorContainer
         // 自定义日程用用户自己挑的颜色，不受"课程配色"设置影响 ——
         // 挑完就得一直是他挑的那个色，不能被"单色模式"改掉
         session.source == ScheduleRepository.SOURCE_CUSTOM ->
@@ -860,9 +873,10 @@ private fun CourseBlock(
         prefs.colorMode == CourseColorMode.SINGLE -> MaterialTheme.colorScheme.secondaryContainer
         else -> courseColor(session.courseCode, dark)
     }
-    // 「正在上的课」描边（借鉴 Sked 的 liveCourseOutline）；否则按设置画实线/虚线/不画
+    // 「正在上的课」描边（借鉴 Sked 的 liveCourseOutline）；考试块自带醒目红框；否则按设置画实线/虚线/不画
     val decoration = when {
         live -> Modifier.border(prefs.liveOutlineWidth.dp, MaterialTheme.colorScheme.primary, corner)
+        isExam -> Modifier.border(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f), corner)
         prefs.blockBorder == BlockBorder.SOLID ->
             Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, corner)
         prefs.blockBorder == BlockBorder.DASHED ->
@@ -877,9 +891,19 @@ private fun CourseBlock(
             .then(decoration)
             .clickable { onClick(session) },
     ) {
-        // 实验/见习标记：右上角小角标。以前用文字后缀「（实验）」，窄格里会把课名
-        // 挤到截断（issue #6 的「微机原理及接口技术（实…」），角标不占文字区。
-        if (session.experiment) {
+        if (isExam) {
+            Text(
+                text = "考",
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
+                color = MaterialTheme.colorScheme.onError,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 1.dp, end = 1.dp)
+                    .background(MaterialTheme.colorScheme.error, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 2.dp),
+            )
+        } else if (session.experiment) {
             Text(
                 text = "实",
                 fontSize = 7.sp,
@@ -912,15 +936,25 @@ private fun CourseBlock(
                 fontWeight = FontWeight.Medium,
             )
             val secondary = buildList {
-                // 本科格子按作者的设计只放地点（教师名长、格子小，详情页能看到）。
-                // 研究生课表用户要求看到主讲老师；单节课的块太矮，只在跨节次（span >= 2）时加，
-                // 避免把课名挤掉。
-                if (session.source == GmsScheduleSource.SOURCE && span >= 2) {
-                    session.teacherName?.takeIf { it.isNotBlank() }
-                        ?.let { add(SlotText.Kind.TEACHER to it) }
-                }
-                if (prefs.courseTextMode != CourseTextMode.NAME) {
-                    add(SlotText.Kind.ROOM to ScheduleText.tidyPlace(session.roomText))
+                if (isExam) {
+                    val clock = listOfNotNull(session.startTime, session.endTime)
+                        .takeIf { it.size == 2 }
+                        ?.joinToString("-")
+                    if (clock != null) add(SlotText.Kind.TEACHER to clock)
+                    session.roomText?.takeIf { it.isNotBlank() }?.let {
+                        add(SlotText.Kind.ROOM to ScheduleText.tidyPlace(it))
+                    }
+                } else {
+                    // 本科格子按作者的设计只放地点（教师名长、格子小，详情页能看到）。
+                    // 研究生课表用户要求看到主讲老师；单节课的块太矮，只在跨节次（span >= 2）时加，
+                    // 避免把课名挤掉。
+                    if (session.source == GmsScheduleSource.SOURCE && span >= 2) {
+                        session.teacherName?.takeIf { it.isNotBlank() }
+                            ?.let { add(SlotText.Kind.TEACHER to it) }
+                    }
+                    if (prefs.courseTextMode != CourseTextMode.NAME) {
+                        add(SlotText.Kind.ROOM to ScheduleText.tidyPlace(session.roomText))
+                    }
                 }
             }
             secondary.forEachIndexed { index, (kind, line) ->
