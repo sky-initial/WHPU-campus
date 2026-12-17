@@ -31,7 +31,8 @@ import java.util.concurrent.TimeUnit
  *  · [notes]   —— release body，就是发布时写的更新说明；
  *  · [pageUrl] —— release 页（浏览器兜底入口）；
  *  · [downloadUrl] —— assets 里第一个 .apk 的直链；
- *  · [apkName] / [apkSizeBytes] —— APK 附件名称与大小（字节）。
+ *  · [apkName] / [apkSizeBytes] / [apkSha256] —— APK 附件名称、大小与 SHA-256 校验值；
+ *  · [mirrors] —— 优先尝试的国内加速镜像前缀列表（可随 `release/latest.json` 动态调整）。
  */
 data class AppRelease(
     val version: String,
@@ -40,6 +41,8 @@ data class AppRelease(
     val downloadUrl: String?,
     val apkName: String? = null,
     val apkSizeBytes: Long? = null,
+    val apkSha256: String? = null,
+    val mirrors: List<String> = AppReleaseClient.DEFAULT_DOWNLOAD_MIRRORS,
 )
 
 /**
@@ -106,7 +109,11 @@ object AppUpdate {
         }.getOrNull() ?: ""
 }
 
-/** GitHub Releases 的只读拉取。公开仓不需要 token，直接请求 GitHub Releases API。 */
+/**
+ * 版本信息多源只读拉取：
+ * 1. 优先从国内可达的 jsDelivr CDN / raw 镜像读取仓库根目录 `release/latest.json`（避免校园网共用出口 IP 触发 GitHub API 60次/小时限流）；
+ * 2. 若镜像均不可达，自动回退直连 GitHub Releases API。
+ */
 object AppReleaseClient {
 
     const val RELEASES_URL =
@@ -114,14 +121,61 @@ object AppReleaseClient {
     const val RELEASES_PAGE_URL =
         "https://github.com/sky-initial/WHPU-campus/releases/latest"
 
-    /** 检查更新超时：兼顾网络波动与响应体验 */
+    val MANIFEST_URLS = listOf(
+        "https://fastly.jsdelivr.net/gh/sky-initial/WHPU-campus@main/release/latest.json",
+        "https://cdn.jsdelivr.net/gh/sky-initial/WHPU-campus@main/release/latest.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/sky-initial/WHPU-campus/main/release/latest.json",
+    )
+
+    val DEFAULT_DOWNLOAD_MIRRORS = listOf(
+        "https://gh-proxy.com/",
+        "https://hk.gh-proxy.com/",
+        "https://ghfast.top/",
+    )
+
+    /** 检查更新超时：单源超时控制在合理范围，确保多源回退总耗时流畅 */
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val sha256Pattern = Regex("^[0-9a-fA-F]{64}$")
+
+    internal fun normalizeMirrors(raw: List<String>?): List<String> {
+        val valid = raw.orEmpty()
+            .map { it.trim() }
+            .filter { it.startsWith("https://", ignoreCase = true) }
+            .map { if (it.endsWith("/")) it else "$it/" }
+            .distinct()
+        return valid.ifEmpty { DEFAULT_DOWNLOAD_MIRRORS }
+    }
+
+    internal fun normalizeSha256(raw: String?): String? {
+        val clean = raw?.trim().orEmpty()
+        return if (sha256Pattern.matches(clean)) clean.uppercase() else null
+    }
+
+    /** 解析仓库 `release/latest.json` 清单 */
+    internal fun parseManifest(body: String): AppRelease? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val version = root["version"]?.jsonPrimitive?.content?.trim().orEmpty()
+            .removePrefix("v").removePrefix("V")
+        if (version.isBlank()) return@runCatching null
+        val mirrorList = root["mirrors"]?.jsonArray
+            ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
+        AppRelease(
+            version = version,
+            notes = root["notes"]?.jsonPrimitive?.content.orEmpty(),
+            pageUrl = root["pageUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: RELEASES_PAGE_URL,
+            downloadUrl = root["downloadUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+            apkName = root["apkName"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+            apkSizeBytes = root["apkSizeBytes"]?.jsonPrimitive?.longOrNull,
+            apkSha256 = normalizeSha256(root["apkSha256"]?.jsonPrimitive?.content),
+            mirrors = normalizeMirrors(mirrorList),
+        )
+    }.getOrNull()?.takeIf { it.version.isNotBlank() }
 
     internal fun parseRelease(body: String): AppRelease? = runCatching {
         val root = json.parseToJsonElement(body).jsonObject
@@ -130,28 +184,40 @@ object AppReleaseClient {
         val assets = root["assets"]?.jsonArray ?: JsonArray(emptyList())
         val apk = assets.map { it.jsonObject }
             .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
+        val notes = root["body"]?.jsonPrimitive?.content.orEmpty()
+        val sha256FromNotes = Regex("""\b([0-9a-fA-F]{64})\b""").find(notes)?.groupValues?.getOrNull(1)
         AppRelease(
             version = version.removePrefix("v").removePrefix("V"),
-            notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
+            notes = notes,
             pageUrl = root["html_url"]?.jsonPrimitive?.content ?: RELEASES_PAGE_URL,
             downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
             apkName = apk?.get("name")?.jsonPrimitive?.content,
             apkSizeBytes = apk?.get("size")?.jsonPrimitive?.longOrNull,
+            apkSha256 = normalizeSha256(sha256FromNotes),
+            mirrors = DEFAULT_DOWNLOAD_MIRRORS,
         )
     }.getOrNull()?.takeIf { it.version.isNotBlank() }
 
+    private fun fetchText(url: String, accept: String): String? = runCatching {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", accept)
+            .header("User-Agent", "WHPU-Pocket")
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            response.body?.string()
+        }
+    }.getOrNull()
+
     suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
-        runCatching {
-            val request = Request.Builder()
-                .url(RELEASES_URL)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "WHPU-Pocket")
-                .build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                parseRelease(response.body?.string().orEmpty())
-            }
-        }.getOrNull()
+        for (url in MANIFEST_URLS) {
+            val body = fetchText(url, "application/json") ?: continue
+            val parsed = parseManifest(body)
+            if (parsed != null) return@withContext parsed
+        }
+        val apiBody = fetchText(RELEASES_URL, "application/vnd.github+json") ?: return@withContext null
+        parseRelease(apiBody)
     }
 }
 
@@ -187,6 +253,7 @@ object UpdateCenter {
             val version: String,
             val downloadedBytes: Long,
             val totalBytes: Long,
+            val sourceLabel: String = "",
         ) : DownloadState
         data class Ready(
             val version: String,
@@ -227,7 +294,7 @@ object UpdateCenter {
     }
 
     /** 启动应用内下载安装包；同版本若正在下载则忽略重复触发 */
-    fun startDownload(context: Context, release: AppRelease) {
+    fun startDownload(context: Context, release: AppRelease, preferMirror: Boolean = true) {
         val current = _downloadState.value
         if (current is DownloadState.Downloading && current.version == release.version) return
         val appContext = context.applicationContext
@@ -236,14 +303,20 @@ object UpdateCenter {
             version = release.version,
             downloadedBytes = 0L,
             totalBytes = release.apkSizeBytes ?: -1L,
+            sourceLabel = if (preferMirror) "正在连接加速镜像…" else "正在直连 GitHub…",
         )
         downloadJob = scope.launch {
             try {
-                val file = AppUpdateInstaller.downloadApk(appContext, release) { done, total ->
+                val file = AppUpdateInstaller.downloadApk(
+                    context = appContext,
+                    release = release,
+                    preferMirror = preferMirror,
+                ) { done, total, sourceLabel ->
                     _downloadState.value = DownloadState.Downloading(
                         version = release.version,
                         downloadedBytes = done,
                         totalBytes = total,
+                        sourceLabel = sourceLabel,
                     )
                 }
                 _downloadState.value = DownloadState.Ready(
@@ -259,7 +332,7 @@ object UpdateCenter {
                 throw ce
             } catch (t: Throwable) {
                 val msg = t.message?.takeIf { it.isNotBlank() }
-                    ?: "网络连接异常，安装包下载失败"
+                    ?: "所有下载线路均暂时不可用，请稍后重试"
                 _downloadState.value = DownloadState.Error(
                     version = release.version,
                     message = msg,

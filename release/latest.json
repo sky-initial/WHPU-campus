@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "notes": "WHPU Pocket v1.0.0 正式版：支持应用内检查更新与下载安装、单节调课停课与按天批量调休、考试同步课表与考前免打扰/灵动岛提醒。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.0",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.0/WHPU-Pocket-1.0.0.apk",
+  "apkName": "WHPU-Pocket-1.0.0.apk",
+  "apkSizeBytes": 6322216,
+  "apkSha256": "6E806B34787B634A377E3B4A5BCF327CF16ED36FADCC12472F9423FD56B2DF74",
+  "mirrors": [
+    "https://gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+    "https://ghfast.top/"
+  ]
+}

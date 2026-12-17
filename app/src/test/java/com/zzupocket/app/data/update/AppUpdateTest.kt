@@ -110,8 +110,10 @@ class AppUpdateTest {
         val htmlPage: File = createTempFile(suffix = ".apk").toFile()
         try {
             validApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00))
-            assertTrue(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 6L))
+            val actualHash = AppUpdateInstaller.sha256Hex(validApk)
+            assertTrue(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 6L, expectedSha256 = actualHash))
             assertFalse(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 100L))
+            assertFalse(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 6L, expectedSha256 = "0".repeat(64)))
 
             htmlPage.writeText("<html>502 Bad Gateway</html>")
             assertFalse(AppUpdateInstaller.isValidApkFile(htmlPage))
@@ -119,5 +121,39 @@ class AppUpdateTest {
             validApk.delete()
             htmlPage.delete()
         }
+    }
+
+    @Test
+    fun `清单解析与多镜像下载路线排序正确`() {
+        val hash = "6E806B34787B634A377E3B4A5BCF327CF16ED36FADCC12472F9423FD56B2DF74"
+        val manifest = AppReleaseClient.parseManifest(
+            """{
+                "version": "v1.0.1",
+                "notes": "修复 5G 双栈超时",
+                "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.1",
+                "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.1/WHPU-Pocket-1.0.1.apk",
+                "apkName": "WHPU-Pocket-1.0.1.apk",
+                "apkSizeBytes": 6322216,
+                "apkSha256": "$hash",
+                "mirrors": ["https://gh-proxy.com", "http://insecure.example/", "https://hk.gh-proxy.com/"]
+            }""",
+        )!!
+        assertEquals("1.0.1", manifest.version)
+        assertEquals(hash, manifest.apkSha256)
+        assertEquals(listOf("https://gh-proxy.com/", "https://hk.gh-proxy.com/"), manifest.mirrors)
+
+        val mirrorFirst = AppUpdateInstaller.buildDownloadCandidates(manifest, preferMirror = true)
+        assertEquals(
+            listOf(
+                "https://gh-proxy.com/https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.1/WHPU-Pocket-1.0.1.apk",
+                "https://hk.gh-proxy.com/https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.1/WHPU-Pocket-1.0.1.apk",
+                "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.1/WHPU-Pocket-1.0.1.apk",
+            ),
+            mirrorFirst.map { it.url },
+        )
+
+        val directFirst = AppUpdateInstaller.buildDownloadCandidates(manifest, preferMirror = false)
+        assertEquals(manifest.downloadUrl, directFirst.first().url)
+        assertEquals(3, directFirst.size)
     }
 }
