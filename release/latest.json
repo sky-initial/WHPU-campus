@@ -1,11 +1,11 @@
 {
-  "version": "1.0.1",
-  "notes": "WHPU Pocket v1.0.1：修复 5G 双栈网络下课表/成绩/考试连接超时（IPv4 优先 DNS），新增检查更新国内镜像加速与多线路回退下载（含 SHA-256 防篡改校验）。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.1",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.1/WHPU-Pocket-1.0.1.apk",
-  "apkName": "WHPU-Pocket-1.0.1.apk",
-  "apkSizeBytes": 6322216,
-  "apkSha256": "02A57732D5D8AACA95A606914A2CD689EFE62555DA5407625F30B8B25D863A97",
+  "version": "1.0.2",
+  "notes": "WHPU Pocket v1.0.2：成绩查询页新增平均学分绩点（GPA）与加权平均分统计（支持当前学期 / 全部已缓存学期与课程性质筛选），支持导出成绩总汇（Excel 兼容 CSV、高清长图 PNG、纯文本与 JSON）。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.2",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.2/WHPU-Pocket-1.0.2.apk",
+  "apkName": "WHPU-Pocket-1.0.2.apk",
+  "apkSizeBytes": 6371368,
+  "apkSha256": "358101626A35387A5264DBE684B898377D03196434FFFC3F0D34C3C332F783C4",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
