@@ -114,6 +114,9 @@ interface KvCacheDao {
     @Query("DELETE FROM kv_cache WHERE key LIKE 'whpu-grades:%' OR key LIKE 'whpu-exams:%'")
     suspend fun clearWhpuAcademicLists()
 
+    @Query("SELECT * FROM kv_cache WHERE key LIKE 'whpu-grades:%'")
+    suspend fun whpuGradeEntries(): List<KvCacheEntity>
+
     @Query("SELECT * FROM kv_cache WHERE key = :key")
     suspend fun get(key: String): KvCacheEntity?
 
