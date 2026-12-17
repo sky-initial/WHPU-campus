@@ -2,8 +2,10 @@ package com.zzupocket.app.data.update
 
 import android.content.Context
 import com.zzupocket.app.core.AppGraph
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,6 +19,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -27,13 +30,16 @@ import java.util.concurrent.TimeUnit
  *  · [version] —— tag 去掉 v/V 前缀后的主版本（与本地 versionName 同口径比较）；
  *  · [notes]   —— release body，就是发布时写的更新说明；
  *  · [pageUrl] —— release 页（浏览器兜底入口）；
- *  · [downloadUrl] —— assets 里第一个 .apk 的直链（走 GitHub 的 CDN，校园网直连不保证）。
+ *  · [downloadUrl] —— assets 里第一个 .apk 的直链；
+ *  · [apkName] / [apkSizeBytes] —— APK 附件名称与大小（字节）。
  */
 data class AppRelease(
     val version: String,
     val notes: String,
     val pageUrl: String,
     val downloadUrl: String?,
+    val apkName: String? = null,
+    val apkSizeBytes: Long? = null,
 )
 
 /**
@@ -100,45 +106,53 @@ object AppUpdate {
         }.getOrNull() ?: ""
 }
 
-/** GitHub Releases 的只读拉取。公开仓不需要 token；访问 `api.github.com` 即可，`github.com` 被校园网拦也不影响检测。 */
+/** GitHub Releases 的只读拉取。公开仓不需要 token，直接请求 GitHub Releases API。 */
 object AppReleaseClient {
 
-    private const val RELEASES_URL =
-        "https://api.github.com/repos/3beuml/ZZUPocket/releases/latest"
+    const val RELEASES_URL =
+        "https://api.github.com/repos/sky-initial/WHPU-campus/releases/latest"
+    const val RELEASES_PAGE_URL =
+        "https://github.com/sky-initial/WHPU-campus/releases/latest"
 
-    /** 检测只求「问一下」：起连/整次都用短超时，开屏静默场景与手动场景都不该卡很久 */
+    /** 检查更新超时：兼顾网络波动与响应体验 */
     private val http = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    internal fun parseRelease(body: String): AppRelease? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val version = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
+        if (version.isBlank()) return@runCatching null
+        val assets = root["assets"]?.jsonArray ?: JsonArray(emptyList())
+        val apk = assets.map { it.jsonObject }
+            .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
+        AppRelease(
+            version = version.removePrefix("v").removePrefix("V"),
+            notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
+            pageUrl = root["html_url"]?.jsonPrimitive?.content ?: RELEASES_PAGE_URL,
+            downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
+            apkName = apk?.get("name")?.jsonPrimitive?.content,
+            apkSizeBytes = apk?.get("size")?.jsonPrimitive?.longOrNull,
+        )
+    }.getOrNull()?.takeIf { it.version.isNotBlank() }
 
     suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
                 .url(RELEASES_URL)
                 .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "WHPU-Pocket")
                 .build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
-                val version = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                if (version.isBlank()) return@withContext null
-                val assets = root["assets"]?.jsonArray ?: kotlinx.serialization.json.JsonArray(emptyList())
-                val apk = assets.map { it.jsonObject }
-                    .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
-                AppRelease(
-                    version = version.removePrefix("v").removePrefix("V"),
-                    notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
-                    pageUrl = root["html_url"]?.jsonPrimitive?.content
-                        ?: "https://github.com/3beuml/ZZUPocket/releases/latest",
-                    downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
-                )
+                parseRelease(response.body?.string().orEmpty())
             }
         }.getOrNull()
-    }.takeIf { it?.version?.isNotBlank() == true }
+    }
 }
 
 /**
@@ -166,6 +180,31 @@ object UpdateCenter {
     private val _phase = MutableStateFlow<Phase>(Phase.Idle)
     val phase: StateFlow<Phase> = _phase
 
+    /** 应用内 APK 下载状态 */
+    sealed interface DownloadState {
+        data object Idle : DownloadState
+        data class Downloading(
+            val version: String,
+            val downloadedBytes: Long,
+            val totalBytes: Long,
+        ) : DownloadState
+        data class Ready(
+            val version: String,
+            val filePath: String,
+            val fileSizeBytes: Long,
+            val autoLaunchPending: Boolean = true,
+        ) : DownloadState
+        data class Error(
+            val version: String,
+            val message: String,
+        ) : DownloadState
+    }
+
+    private val _downloadState = MutableStateFlow<DownloadState>(DownloadState.Idle)
+    val downloadState: StateFlow<DownloadState> = _downloadState
+
+    private var downloadJob: Job? = null
+
     /** 被「不再提醒」的版本号；持久化在 UiPrefsStore，重启后依然生效 */
     val mutedVersion: StateFlow<String?> =
         AppGraph.uiPrefsStore.flow
@@ -184,6 +223,67 @@ object UpdateCenter {
             val result = AppReleaseClient.latest()
             _release.value = result
             _phase.value = Phase.Done
+        }
+    }
+
+    /** 启动应用内下载安装包；同版本若正在下载则忽略重复触发 */
+    fun startDownload(context: Context, release: AppRelease) {
+        val current = _downloadState.value
+        if (current is DownloadState.Downloading && current.version == release.version) return
+        val appContext = context.applicationContext
+        downloadJob?.cancel()
+        _downloadState.value = DownloadState.Downloading(
+            version = release.version,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes ?: -1L,
+        )
+        downloadJob = scope.launch {
+            try {
+                val file = AppUpdateInstaller.downloadApk(appContext, release) { done, total ->
+                    _downloadState.value = DownloadState.Downloading(
+                        version = release.version,
+                        downloadedBytes = done,
+                        totalBytes = total,
+                    )
+                }
+                _downloadState.value = DownloadState.Ready(
+                    version = release.version,
+                    filePath = file.absolutePath,
+                    fileSizeBytes = file.length(),
+                    autoLaunchPending = true,
+                )
+            } catch (ce: CancellationException) {
+                if (_downloadState.value is DownloadState.Downloading) {
+                    _downloadState.value = DownloadState.Idle
+                }
+                throw ce
+            } catch (t: Throwable) {
+                val msg = t.message?.takeIf { it.isNotBlank() }
+                    ?: "网络连接异常，安装包下载失败"
+                _downloadState.value = DownloadState.Error(
+                    version = release.version,
+                    message = msg,
+                )
+            }
+        }
+    }
+
+    fun consumeAutoLaunch() {
+        val cur = _downloadState.value
+        if (cur is DownloadState.Ready && cur.autoLaunchPending) {
+            _downloadState.value = cur.copy(autoLaunchPending = false)
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        _downloadState.value = DownloadState.Idle
+    }
+
+    fun resetDownloadError() {
+        if (_downloadState.value is DownloadState.Error) {
+            _downloadState.value = DownloadState.Idle
         }
     }
 

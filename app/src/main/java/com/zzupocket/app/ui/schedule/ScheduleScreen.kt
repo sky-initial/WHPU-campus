@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.text.KeyboardOptions
@@ -97,6 +98,8 @@ import com.zzupocket.app.data.prefs.CourseTextMode
 import com.zzupocket.app.data.prefs.GridDensity
 import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.repo.ScheduleRepository
+import com.zzupocket.app.data.whpu.CourseReschedule
+import com.zzupocket.app.data.whpu.CourseRescheduleEngine
 import com.zzupocket.app.domain.Course
 import com.zzupocket.app.domain.FocusRecord
 import com.zzupocket.app.domain.FocusStats
@@ -127,6 +130,7 @@ fun ScheduleScreen(
     val prefs by AppGraph.uiPrefsStore.flow.collectAsStateWithLifecycle(initialValue = UiPrefs())
     var showSemesters by remember { mutableStateOf(false) }
     var showWeekPicker by remember { mutableStateOf(false) }
+    var rescheduleTarget by remember { mutableStateOf<Session?>(null) }
 
     var today by remember { mutableStateOf(com.zzupocket.app.data.whpu.WhpuCalendar.today()) }
     LaunchedEffect(Unit) {
@@ -172,6 +176,22 @@ fun ScheduleScreen(
                 },
                 actions = {
                     if (!state.gradMode) {
+                        IconButton(onClick = { vm.openRescheduleManager() }) {
+                            Box {
+                                Icon(Icons.Filled.SwapHoriz, contentDescription = "调课管理")
+                                if (state.reschedules.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme.primary,
+                                                RoundedCornerShape(4.dp),
+                                            ),
+                                    )
+                                }
+                            }
+                        }
                         IconButton(onClick = { vm.openPlanEditor() }) {
                             Icon(Icons.Filled.Add, contentDescription = "添加日程")
                         }
@@ -402,6 +422,51 @@ fun ScheduleScreen(
             overrides = state.detailOverrides,
             onApplyEdits = vm::applyDisplayEdits,
             onResetOverrides = vm::resetDisplayOverrides,
+            activeReschedule = state.detailReschedule,
+            onOpenReschedule = if (!state.gradMode) { s -> rescheduleTarget = s } else null,
+            onRevertReschedule = if (!state.gradMode) vm::revertReschedule else null,
+        )
+    }
+
+    rescheduleTarget?.let { target ->
+        CourseRescheduleDialog(
+            session = target,
+            existingReschedule = CourseRescheduleEngine.findForSession(state.reschedules, target),
+            allSessions = state.allSessions,
+            availableWeeks = state.weeks.ifEmpty { (1..20).toList() },
+            periods = state.periods,
+            onDismiss = { rescheduleTarget = null },
+            onSave = { cancelled, week, weekday, startUnit, endUnit, room, note ->
+                rescheduleTarget = null
+                vm.saveSessionReschedule(
+                    session = target,
+                    cancelled = cancelled,
+                    newWeekIndex = week,
+                    newWeekday = weekday,
+                    newStartUnit = startUnit,
+                    newEndUnit = endUnit,
+                    newRoom = room,
+                    note = note,
+                )
+            },
+            onRevert = { id ->
+                rescheduleTarget = null
+                vm.revertReschedule(id)
+            },
+        )
+    }
+
+    if (state.rescheduleManagerOpen) {
+        RescheduleManagerDialog(
+            reschedules = state.reschedules,
+            allSessions = state.allSessions,
+            availableWeeks = state.weeks.ifEmpty { (1..20).toList() },
+            currentWeek = state.weekIndex,
+            onDismiss = vm::closeRescheduleManager,
+            onApplyWholeDay = vm::applyWholeDayReschedule,
+            onRevertOne = vm::revertReschedule,
+            onRevertBatch = vm::revertRescheduleBatch,
+            onClearAll = vm::clearAllReschedules,
         )
     }
 
@@ -1222,7 +1287,7 @@ private fun weekdayZh(d: Int): String = when (d) {
     else -> "日"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun CourseDetailSheet(
     course: Course,
@@ -1233,6 +1298,9 @@ internal fun CourseDetailSheet(
     overrides: DisplayOverridesView? = null,
     onApplyEdits: ((Course, String, Map<String, String>) -> Unit)? = null,
     onResetOverrides: ((Course) -> Unit)? = null,
+    activeReschedule: CourseReschedule? = null,
+    onOpenReschedule: ((Session) -> Unit)? = null,
+    onRevertReschedule: ((String) -> Unit)? = null,
 ) {
     var editOpen by remember(course) { mutableStateOf(false) }
     if (editOpen && onApplyEdits != null) {
@@ -1257,6 +1325,21 @@ internal fun CourseDetailSheet(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (activeReschedule != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "已调课",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f),
+                                RoundedCornerShape(4.dp),
+                            )
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
                 if (overrides?.any == true) {
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -1273,16 +1356,45 @@ internal fun CourseDetailSheet(
                     )
                 }
             }
-            // 显示编辑（issue #6 保底）：楼名重复、地点太长这类显示问题，用户可自己改成顺眼的
-            if (onApplyEdits != null) {
-                Row {
-                    TextButton(onClick = { editOpen = true }) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (overrides?.any == true) "改显示" else "编辑显示")
+            if (activeReschedule != null) {
+                val origUnits = if (activeReschedule.origStartUnit == activeReschedule.origEndUnit) {
+                    "第${activeReschedule.origStartUnit}节"
+                } else {
+                    "${activeReschedule.origStartUnit}-${activeReschedule.origEndUnit}节"
+                }
+                val notePart = activeReschedule.note?.let { " · $it" }.orEmpty()
+                Text(
+                    text = "原安排：第${activeReschedule.origWeekIndex}周 周${CourseRescheduleEngine.weekdayZh(activeReschedule.origWeekday)} $origUnits$notePart",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            // 显示编辑与单节调课入口
+            if (onApplyEdits != null || (selectedSession != null && onOpenReschedule != null)) {
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (selectedSession != null && onOpenReschedule != null) {
+                        TextButton(onClick = { onOpenReschedule(selectedSession) }) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (activeReschedule != null) "修改调课" else "调课 / 停课")
+                        }
                     }
-                    if (overrides?.any == true && onResetOverrides != null) {
-                        TextButton(onClick = { onResetOverrides(course) }) { Text("恢复默认") }
+                    if (activeReschedule != null && onRevertReschedule != null) {
+                        TextButton(onClick = { onRevertReschedule(activeReschedule.id) }) {
+                            Text("恢复原安排", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    if (onApplyEdits != null) {
+                        TextButton(onClick = { editOpen = true }) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (overrides?.any == true) "改显示" else "编辑显示")
+                        }
+                        if (overrides?.any == true && onResetOverrides != null) {
+                            TextButton(onClick = { onResetOverrides(course) }) { Text("恢复默认") }
+                        }
                     }
                 }
             }

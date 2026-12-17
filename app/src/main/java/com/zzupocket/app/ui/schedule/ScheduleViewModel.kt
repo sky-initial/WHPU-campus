@@ -15,6 +15,9 @@ import com.zzupocket.app.data.gms.GmsWeekAlign
 import com.zzupocket.app.data.gms.GradLesson
 import com.zzupocket.app.data.prefs.UiPrefsStore
 import com.zzupocket.app.data.repo.ScheduleRepository
+import com.zzupocket.app.data.whpu.CourseReschedule
+import com.zzupocket.app.data.whpu.CourseRescheduleEngine
+import com.zzupocket.app.data.whpu.WholeDayRescheduleMode
 import com.zzupocket.app.data.whpu.WhpuExam
 import com.zzupocket.app.data.whpu.WhpuExamAgenda
 import com.zzupocket.app.data.whpu.WhpuTerm
@@ -143,6 +146,12 @@ data class ScheduleUiState(
     val detailSession: Session? = null,
     /** detailCourse 的显示覆盖（名称 + 各时段教室）；null = 没查到/没有 */
     val detailOverrides: DisplayOverridesView? = null,
+    /** 当前学期的本地调课/停课记录 */
+    val reschedules: List<CourseReschedule> = emptyList(),
+    /** detailSession 对应的生效调课记录（若已调过课） */
+    val detailReschedule: CourseReschedule? = null,
+    /** 调课管理 / 按天批量调休弹窗开关 */
+    val rescheduleManagerOpen: Boolean = false,
 ) {
     /** 该学期有哪些教学周（升序）；若考试周晚于常规上课周，自动延伸到考试周 */
     val weeks: List<Int>
@@ -743,6 +752,7 @@ cacheNoticeNeedsLogin = expired,
         val plans = repo.customPlans(semester.id)
         val termExams = loadExamsForSemester(semester.id)
         val mappedExams = WhpuExamAgenda.toTimetableSessions(semester.id, termExams, settings, periods)
+        val reschedules = runCatching { repo.reschedules(semester.id) }.getOrDefault(emptyList())
         val practiceSource = if (semester.id == com.zzupocket.app.data.whpu.WhpuScheduleMapper.DEMO_SEMESTER_ID) {
             com.zzupocket.app.data.whpu.WhpuScheduleMapper.DEMO_SOURCE
         } else {
@@ -763,6 +773,7 @@ cacheNoticeNeedsLogin = expired,
                 practiceCourses = practice,
                 courses = courses,
                 plans = plans,
+                reschedules = reschedules,
                 weekStart = settings.weekOneStart,
                 weekStartDay = settings.startDay,
                 weekTotal = settings.totalWeeks,
@@ -1191,10 +1202,13 @@ cacheNoticeNeedsLogin = expired,
             val ovs = runCatching {
                 repo.displayOverrides(course.semesterId).filter { it.courseCode == course.code }
             }.getOrDefault(emptyList())
+            val reschedules = runCatching { repo.reschedules(course.semesterId) }.getOrDefault(emptyList())
+            val activeReschedule = session?.let { CourseRescheduleEngine.findForSession(reschedules, it) }
             _state.update {
                 it.copy(
                     detailCourse = course,
                     detailSession = session,
+                    detailReschedule = activeReschedule,
                     detailOverrides = DisplayOverridesView(
                         name = ovs.firstOrNull { it.kind == ScheduleRepository.KIND_NAME }?.value,
                         rooms = ovs
@@ -1209,7 +1223,173 @@ cacheNoticeNeedsLogin = expired,
         }
     }
 
-    fun closeDetail() = _state.update { it.copy(detailCourse = null, detailSession = null, detailOverrides = null) }
+    fun closeDetail() = _state.update {
+        it.copy(detailCourse = null, detailSession = null, detailOverrides = null, detailReschedule = null)
+    }
+
+    // ── 本地调课 / 停课 / 按天批量调休 ─────────────────────────────────
+
+    fun openRescheduleManager() {
+        if (_state.value.selectedSemester == null) {
+            _state.update { it.copy(notice = "还没有选中学期，先同步一次课表") }
+            return
+        }
+        _state.update { it.copy(rescheduleManagerOpen = true) }
+    }
+
+    fun closeRescheduleManager() = _state.update { it.copy(rescheduleManagerOpen = false) }
+
+    fun saveSessionReschedule(
+        session: Session,
+        cancelled: Boolean,
+        newWeekIndex: Int,
+        newWeekday: Int,
+        newStartUnit: Int,
+        newEndUnit: Int,
+        newRoom: String?,
+        note: String?,
+    ) {
+        val semester = _state.value.selectedSemester ?: return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val rule = CourseReschedule(
+                id = "single_${now}_${session.id.hashCode()}",
+                targetSessionId = session.id,
+                courseCode = session.courseCode,
+                courseName = session.courseName,
+                origWeekIndex = session.weekIndex,
+                origWeekday = session.weekday,
+                origStartUnit = session.startUnit,
+                origEndUnit = session.endUnit,
+                origRoom = session.roomText,
+                cancelled = cancelled,
+                newWeekIndex = newWeekIndex,
+                newWeekday = newWeekday,
+                newStartUnit = newStartUnit,
+                newEndUnit = newEndUnit,
+                newRoom = newRoom?.trim()?.takeIf { it.isNotEmpty() },
+                note = note?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAt = now,
+            )
+            runCatching { repo.saveReschedule(semester.id, rule) }
+                .onSuccess {
+                    closeDetail()
+                    val showWeekend = runCatching { uiPrefs.flow.first().showWeekend }.getOrDefault(true)
+                    val weekendHint = if (!cancelled && newWeekday in 6..7 && !showWeekend) {
+                        "（如需查看周六/周日请在「课程表设置」开启显示周末）"
+                    } else {
+                        ""
+                    }
+                    val msg = if (cancelled) {
+                        "已将《${session.courseName}》本节设为停课 · 今日与提醒已同步"
+                    } else {
+                        "已调课至第${newWeekIndex}周周${CourseRescheduleEngine.weekdayZh(newWeekday)} " +
+                            "${newStartUnit}-${newEndUnit}节 · 今日与提醒已同步$weekendHint"
+                    }
+                    reloadAfterReschedule(semester, msg)
+                }
+                .onFailure { e -> _state.update { it.copy(error = e.toUserMessage()) } }
+        }
+    }
+
+    fun applyWholeDayReschedule(
+        fromWeek: Int,
+        fromWeekday: Int,
+        toWeek: Int,
+        toWeekday: Int,
+        mode: WholeDayRescheduleMode,
+        note: String?,
+    ) {
+        val semester = _state.value.selectedSemester ?: return
+        viewModelScope.launch {
+            runCatching {
+                repo.applyWholeDayReschedule(
+                    semesterId = semester.id,
+                    fromWeek = fromWeek,
+                    fromWeekday = fromWeekday,
+                    toWeek = toWeek,
+                    toWeekday = toWeekday,
+                    mode = mode,
+                    note = note,
+                )
+            }.onSuccess { affected ->
+                if (affected == 0) {
+                    _state.update { it.copy(planNotice = "所选日期没有可调整的学校课程") }
+                } else {
+                    val showWeekend = runCatching { uiPrefs.flow.first().showWeekend }.getOrDefault(true)
+                    val weekendHint = if (mode == WholeDayRescheduleMode.MOVE && toWeekday in 6..7 && !showWeekend) {
+                        "（请在「课程表设置」开启显示周六周日）"
+                    } else {
+                        ""
+                    }
+                    val msg = when (mode) {
+                        WholeDayRescheduleMode.MOVE ->
+                            "已将第${fromWeek}周周${CourseRescheduleEngine.weekdayZh(fromWeekday)}的 $affected 节课调至" +
+                                "第${toWeek}周周${CourseRescheduleEngine.weekdayZh(toWeekday)}$weekendHint"
+                        WholeDayRescheduleMode.CANCEL ->
+                            "已将第${fromWeek}周周${CourseRescheduleEngine.weekdayZh(fromWeekday)}的 $affected 节课设为停课"
+                    }
+                    reloadAfterReschedule(semester, msg)
+                }
+            }.onFailure { e ->
+                _state.update { it.copy(error = e.toUserMessage()) }
+            }
+        }
+    }
+
+    fun revertReschedule(rescheduleId: String) {
+        val semester = _state.value.selectedSemester ?: return
+        viewModelScope.launch {
+            runCatching { repo.removeReschedule(semester.id, rescheduleId) }
+                .onSuccess {
+                    closeDetail()
+                    reloadAfterReschedule(semester, "已恢复该节课的原始安排 · 今日与提醒已同步")
+                }
+                .onFailure { e -> _state.update { it.copy(error = e.toUserMessage()) } }
+        }
+    }
+
+    fun revertRescheduleBatch(batchId: String) {
+        val semester = _state.value.selectedSemester ?: return
+        viewModelScope.launch {
+            runCatching { repo.removeRescheduleBatch(semester.id, batchId) }
+                .onSuccess {
+                    closeDetail()
+                    reloadAfterReschedule(semester, "已恢复整天调休前的原始安排 · 今日与提醒已同步")
+                }
+                .onFailure { e -> _state.update { it.copy(error = e.toUserMessage()) } }
+        }
+    }
+
+    fun clearAllReschedules() {
+        val semester = _state.value.selectedSemester ?: return
+        viewModelScope.launch {
+            runCatching { repo.clearReschedules(semester.id) }
+                .onSuccess {
+                    closeDetail()
+                    reloadAfterReschedule(semester, "已清除本学期全部本地调课记录")
+                }
+                .onFailure { e -> _state.update { it.copy(error = e.toUserMessage()) } }
+        }
+    }
+
+    private suspend fun reloadAfterReschedule(semester: Semester, notice: String) {
+        val sessions = repo.sessionsOfSemester(semester.id)
+        val courses = repo.courses(semester.id)
+        val reschedules = runCatching { repo.reschedules(semester.id) }.getOrDefault(emptyList())
+        _state.update {
+            it.copy(
+                allSessions = sessions,
+                courses = courses,
+                reschedules = reschedules,
+                planNotice = notice,
+            )
+        }
+        AppGraph.appContextOrNull()?.let { ctx ->
+            runCatching { Widgets.refreshAll(ctx) }
+                .onFailure { Log.w("ScheduleViewModel", "调课后刷新小组件失败", it) }
+        }
+    }
 
     /**
      * 保存显示覆盖（issue #6 保底）：名称整门课；教室按时段，键 "weekday|startUnit"

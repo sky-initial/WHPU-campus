@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempFile
 
 /**
  * 检测更新的纯逻辑回归：版本比较 + 红点判定。
@@ -71,5 +73,51 @@ class AppUpdateTest {
         // 屏蔽的版本比远端旧（用户从老版本直接来的）：照样亮
         val latest = "0.34.0"
         assertTrue(AppUpdate.shouldShowDot("0.32.5", latest, muted = "0.32.9"))
+    }
+
+    @Test
+    fun `远端仓库指向WHPU且正确解析APK直链`() {
+        assertEquals(
+            "https://api.github.com/repos/sky-initial/WHPU-campus/releases/latest",
+            AppReleaseClient.RELEASES_URL,
+        )
+        val parsed = AppReleaseClient.parseRelease(
+            """{
+                "tag_name": "v0.34.0",
+                "body": "正式版发布",
+                "html_url": "https://github.com/sky-initial/WHPU-campus/releases/tag/v0.34.0",
+                "assets": [
+                    {"name": "mapping.txt", "size": 1234, "browser_download_url": "https://example.test/mapping.txt"},
+                    {"name": "WHPU-Pocket-0.34.0.apk", "size": 20485760, "browser_download_url": "https://example.test/WHPU-Pocket-0.34.0.apk"}
+                ]
+            }""",
+        )!!
+        assertEquals("0.34.0", parsed.version)
+        assertEquals("正式版发布", parsed.notes)
+        assertEquals("https://example.test/WHPU-Pocket-0.34.0.apk", parsed.downloadUrl)
+        assertEquals("WHPU-Pocket-0.34.0.apk", parsed.apkName)
+        assertEquals(20485760L, parsed.apkSizeBytes)
+    }
+
+    @Test
+    fun `安装包校验与文件名清洗正确`() {
+        assertEquals("WHPU-Pocket-0.35.0.apk", AppUpdateInstaller.safeApkFileName("v0.35.0"))
+        assertEquals("WHPU-Pocket-.._.._evil.apk", AppUpdateInstaller.safeApkFileName("../../evil"))
+        assertEquals("19.5 MB", AppUpdateInstaller.formatBytes(20_485_760L))
+        assertEquals("512 KB", AppUpdateInstaller.formatBytes(512L * 1024L))
+
+        val validApk: File = createTempFile(suffix = ".apk").toFile()
+        val htmlPage: File = createTempFile(suffix = ".apk").toFile()
+        try {
+            validApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00))
+            assertTrue(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 6L))
+            assertFalse(AppUpdateInstaller.isValidApkFile(validApk, expectedSizeBytes = 100L))
+
+            htmlPage.writeText("<html>502 Bad Gateway</html>")
+            assertFalse(AppUpdateInstaller.isValidApkFile(htmlPage))
+        } finally {
+            validApk.delete()
+            htmlPage.delete()
+        }
     }
 }
