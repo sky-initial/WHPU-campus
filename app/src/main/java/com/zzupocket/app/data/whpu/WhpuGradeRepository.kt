@@ -1,5 +1,6 @@
 package com.zzupocket.app.data.whpu
 
+import androidx.room.invalidationTrackerFlow
 import com.zzupocket.app.data.db.AppDatabase
 import com.zzupocket.app.data.db.KvCacheEntity
 import com.zzupocket.app.data.repo.ScheduleRepository
@@ -27,6 +28,17 @@ class WhpuGradeRepository(
         WhpuGradesSnapshot(term, Json.decodeFromString<List<WhpuGrade>>(it.payload), it.fetchedAt)
     }
 
+    fun observeAllCached() = db.invalidationTrackerFlow("kv_cache").map { allCached() }
+
+    suspend fun allCached(): List<WhpuGradesSnapshot> = db.kvCacheDao().whpuGradeEntries()
+        .mapNotNull { entry ->
+            val term = parseTermKey(entry.key) ?: return@mapNotNull null
+            val list = runCatching { Json.decodeFromString<List<WhpuGrade>>(entry.payload) }.getOrNull()
+                ?: return@mapNotNull null
+            WhpuGradesSnapshot(term, list, entry.fetchedAt)
+        }
+        .sortedWith(compareBy<WhpuGradesSnapshot> { it.term.year }.thenBy { if (it.term.code == "3") 1 else 2 })
+
     suspend fun refresh(term: WhpuTerm, replaceAccount: Boolean = false, legacyAccount: WhpuAccountId? = null): WhpuGradesSnapshot {
         require(term.year in 2000..2199 && term.code in setOf("3", "12"))
         val revision = session.revision
@@ -48,4 +60,13 @@ class WhpuGradeRepository(
     }
 
     private fun key(term: WhpuTerm) = "whpu-grades:${term.year}:${term.code}"
+
+    private fun parseTermKey(key: String): WhpuTerm? {
+        val parts = key.removePrefix("whpu-grades:").split(":")
+        if (parts.size != 2) return null
+        val year = parts[0].toIntOrNull() ?: return null
+        val code = parts[1]
+        if (year !in 2000..2199 || code !in setOf("3", "12")) return null
+        return WhpuTerm(year, code)
+    }
 }
