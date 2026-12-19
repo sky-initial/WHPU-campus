@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
-import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LocalLibrary
@@ -168,7 +168,7 @@ fun WhpuMoreScreen(
                         onClick = onOpenGrades,
                     )
                     GroupedActionRow(
-                        icon = Icons.Rounded.EventNote,
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
                         title = "考试安排",
                         subtitle = "同步教务考试与手动添加考试日程",
                         onClick = onOpenExams,

@@ -20,13 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -70,8 +70,10 @@ import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
 import com.zzupocket.app.ui.components.SectionHeader
+import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.StatusPill
 import com.zzupocket.app.ui.components.WhpuTermSelector
+import com.zzupocket.app.ui.components.sharedBoundsIfAvailable
 import com.zzupocket.app.ui.components.whpuQueryTermViewModel
 import com.zzupocket.app.ui.login.WhpuAccountChangeDialog
 import com.zzupocket.app.ui.schedule.ScheduleExportDialog
@@ -249,7 +251,11 @@ fun WhpuExamScreen(onBack: () -> Unit, onLogin: () -> Unit, preferCurrentTerm: B
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "controls") {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sharedBoundsIfAvailable(SharedKeys.EXAMS),
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -286,7 +292,7 @@ fun WhpuExamScreen(onBack: () -> Unit, onLogin: () -> Unit, preferCurrentTerm: B
                                 enabled = !busy && selection.enabled,
                                 shape = RoundedCornerShape(14.dp),
                             ) {
-                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("学校登录 / 换账号")
                             }
@@ -312,7 +318,7 @@ fun WhpuExamScreen(onBack: () -> Unit, onLogin: () -> Unit, preferCurrentTerm: B
                     Text("正在恢复学期选择…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else if (snapshot == null) {
                     EmptyStateCard(
-                        icon = Icons.Rounded.EventNote,
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
                         title = "本学期尚无考试安排",
                         description = "可登录学校刷新，或直接点「手动添加考试」自行录入。",
                     )
@@ -336,7 +342,7 @@ fun WhpuExamScreen(onBack: () -> Unit, onLogin: () -> Unit, preferCurrentTerm: B
                     )
                     if (snapshot.exams.isEmpty()) {
                         EmptyStateCard(
-                            icon = Icons.Rounded.EventNote,
+                            icon = Icons.AutoMirrored.Rounded.EventNote,
                             title = "本学期暂无考试安排",
                             description = "学校本次查询返回暂无记录，你也可以右上角手动录入。",
                         )

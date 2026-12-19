@@ -2,6 +2,7 @@ package com.zzupocket.app.ui.campus
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -71,10 +72,12 @@ import com.zzupocket.app.ui.components.AppTopBar
 import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
 import com.zzupocket.app.ui.components.SectionHeader
+import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.StatusPill
 import com.zzupocket.app.ui.components.TintedIconBadge
 import com.zzupocket.app.ui.components.defaultCardBorder
 import com.zzupocket.app.ui.components.defaultCardColor
+import com.zzupocket.app.ui.components.sharedBoundsIfAvailable
 import com.zzupocket.app.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -339,11 +342,13 @@ fun WhpuElectricityScreen(
             val current = cache
             if (current == null || current.readings.isEmpty()) {
                 item(key = "empty") {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.Bolt,
-                        title = "尚未保存电费查询结果",
-                        description = "先在学校网页登录并返回，再选择自己的房间查询。",
-                    )
+                    Box(Modifier.sharedBoundsIfAvailable(SharedKeys.ELECTRICITY)) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Bolt,
+                            title = "尚未保存电费查询结果",
+                            description = "先在学校网页登录并返回，再选择自己的房间查询。",
+                        )
+                    }
                 }
             } else {
                 item(key = "rooms_header") {
@@ -361,7 +366,12 @@ fun WhpuElectricityScreen(
                         shape = RoundedCornerShape(20.dp),
                         color = defaultCardColor(),
                         border = defaultCardBorder(highlighted = selected),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (selected) Modifier.sharedBoundsIfAvailable(SharedKeys.ELECTRICITY)
+                                else Modifier
+                            ),
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
