@@ -19,34 +19,46 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zzupocket.app.data.prefs.AppVisualStyle
 import com.zzupocket.app.data.prefs.DarkMode
 import com.zzupocket.app.data.prefs.ThemePreset
 
-/** 当前是否处于深色主题，供自定义卡片微光描边与高对比配色读取 */
+/** 当前是否处于深色主题 */
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
+/** 当前启用的全应用视觉风格（硬件原子 / 流体光感 / 瑞士极简） */
+val LocalVisualStyle = staticCompositionLocalOf { AppVisualStyle.TACTILE }
+
+/** 硬件原子专属功能强调色 */
+object TactileColors {
+    val AccentOrange = Color(0xFFFF5A1F)
+    val AccentEmerald = Color(0xFF16A34A)
+    val MatteObsidian = Color(0xFF16181D)
+    val MatteObsidianHigh = Color(0xFF21242C)
+}
+
 /**
- * 统一排版规范：拉大标题与正文的字重对比，收紧大字距，保证中文与数字读感克制清晰。
+ * 统一排版规范：强字重反差 + 紧字距大标题 + 等宽数字支撑高级读感。
  */
 val AppTypography = Typography(
     displaySmall = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = (-0.6).sp,
         fontFeatureSettings = "tnum",
     ),
     headlineLarge = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.5).sp,
     ),
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp,
+        letterSpacing = (-0.35).sp,
         fontFeatureSettings = "tnum",
     ),
     headlineSmall = TextStyle(
@@ -108,7 +120,7 @@ val AppTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 15.sp,
-        letterSpacing = 0.3.sp,
+        letterSpacing = 0.35.sp,
     ),
 )
 
@@ -125,14 +137,16 @@ val AppShapes = Shapes(
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 /**
- * 全应用主题（融合版双态调优）：
- * - 浅色模式：采用 M3 Expressive 柔和色阶，极浅带色画布 + 纯净通透卡片，无需厚重阴影即可拉开层次；
- * - 深色模式：采用深邃石墨画布（融入微量主题色调）+ 高对比卡片底 + 0.5dp 微光细边，告别发灰发糊。
+ * 全应用主题（三风格视觉引擎）：
+ * - [AppVisualStyle.TACTILE]：硬件原子质感（默认）
+ * - [AppVisualStyle.FLUID]：流体光感
+ * - [AppVisualStyle.EDITORIAL]：瑞士极简编辑风
  */
 @Composable
 fun ZZUPocketTheme(
     darkMode: DarkMode = DarkMode.SYSTEM,
     preset: ThemePreset = ThemePreset.DYNAMIC,
+    visualStyle: AppVisualStyle = AppVisualStyle.TACTILE,
     content: @Composable () -> Unit,
 ) {
     val dark = when (darkMode) {
@@ -141,7 +155,9 @@ fun ZZUPocketTheme(
         DarkMode.DARK -> true
     }
     val rawScheme = rememberAppColorScheme(preset = preset, dark = dark)
-    val colorScheme = remember(rawScheme, dark) { refineColorScheme(rawScheme, dark) }
+    val colorScheme = remember(rawScheme, dark, visualStyle) {
+        refineColorScheme(rawScheme, dark = dark, style = visualStyle)
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
@@ -150,6 +166,7 @@ fun ZZUPocketTheme(
         content = {
             CompositionLocalProvider(
                 LocalIsDarkTheme provides dark,
+                LocalVisualStyle provides visualStyle,
                 androidx.compose.material3.LocalContentColor provides colorScheme.onSurface,
                 content = content,
             )
@@ -158,44 +175,100 @@ fun ZZUPocketTheme(
 }
 
 /**
- * 对动态取色与预设配色做轻度表面层级精修，保留主/辅/强调色不变，只优化画布与卡片层次对比。
+ * 按视觉风格与深浅色精修表面层级，保留主/辅/动态取色核心色，确保每套风格都有鲜明高级质感。
  */
-internal fun refineColorScheme(base: ColorScheme, dark: Boolean): ColorScheme {
-    return if (dark) {
-        val obsidianBase = Color(0xFF0B0D12)
-        val cardBase = Color(0xFF14171F)
-        val highCardBase = Color(0xFF1B1F2A)
-        val tintedBg = lerp(obsidianBase, base.primary, 0.03f)
-        val tintedCard = lerp(cardBase, base.primary, 0.045f)
-        val tintedHigh = lerp(highCardBase, base.primary, 0.06f)
-        base.copy(
-            background = tintedBg,
-            surface = tintedBg,
-            surfaceContainerLowest = Color(0xFF080A0E),
-            surfaceContainerLow = lerp(Color(0xFF10131A), base.primary, 0.035f),
-            surfaceContainer = tintedCard,
-            surfaceContainerHigh = tintedHigh,
-            surfaceContainerHighest = lerp(Color(0xFF232836), base.primary, 0.07f),
-            outlineVariant = lerp(Color(0xFF2A303E), base.primary, 0.12f),
-        )
-    } else {
-        val canvas = lerp(base.surfaceContainerLow, Color(0xFFF6F8F7), 0.35f)
-        val pureCard = lerp(Color.White, base.surfaceContainerLowest, 0.4f)
-        base.copy(
-            background = canvas,
-            surface = canvas,
-            surfaceContainerLowest = pureCard,
-            surfaceContainerLow = lerp(base.surfaceContainerLow, base.primary, 0.02f),
-            surfaceContainer = lerp(base.surfaceContainer, base.primary, 0.025f),
-            outlineVariant = lerp(base.outlineVariant, base.surface, 0.2f),
-        )
+internal fun refineColorScheme(
+    base: ColorScheme,
+    dark: Boolean,
+    style: AppVisualStyle = AppVisualStyle.TACTILE,
+): ColorScheme = when (style) {
+    AppVisualStyle.TACTILE -> {
+        if (dark) {
+            val canvas = Color(0xFF0A0B0E)
+            val card = Color(0xFF15171D)
+            val high = Color(0xFF1E212A)
+            base.copy(
+                background = canvas,
+                surface = canvas,
+                surfaceContainerLowest = Color(0xFF07080A),
+                surfaceContainerLow = Color(0xFF101217),
+                surfaceContainer = card,
+                surfaceContainerHigh = high,
+                surfaceContainerHighest = Color(0xFF282C38),
+                outlineVariant = Color(0xFF2A2E3A),
+            )
+        } else {
+            val stoneCanvas = Color(0xFFEFEFF2)
+            base.copy(
+                background = stoneCanvas,
+                surface = stoneCanvas,
+                surfaceContainerLowest = Color(0xFFFFFFFF),
+                surfaceContainerLow = Color(0xFFF6F6F8),
+                surfaceContainer = Color(0xFFFFFFFF),
+                surfaceContainerHigh = Color(0xFFE5E6EB),
+                outlineVariant = Color(0xFFD5D7DE),
+            )
+        }
+    }
+
+    AppVisualStyle.FLUID -> {
+        if (dark) {
+            val obsidian = lerp(Color(0xFF080B12), base.primary, 0.045f)
+            val glass = lerp(Color(0xFF121824), base.primary, 0.065f)
+            val glassHigh = lerp(Color(0xFF1A2233), base.primary, 0.09f)
+            base.copy(
+                background = obsidian,
+                surface = obsidian,
+                surfaceContainerLowest = Color(0xFF05080D),
+                surfaceContainerLow = lerp(Color(0xFF0D121C), base.primary, 0.05f),
+                surfaceContainer = glass,
+                surfaceContainerHigh = glassHigh,
+                surfaceContainerHighest = lerp(Color(0xFF222D42), base.primary, 0.11f),
+                outlineVariant = lerp(Color(0xFF28344A), base.primary, 0.16f),
+            )
+        } else {
+            val mist = lerp(base.surfaceContainerLow, Color(0xFFF3F7F9), 0.45f)
+            val luminous = lerp(Color.White, base.surfaceContainerLowest, 0.35f)
+            base.copy(
+                background = mist,
+                surface = mist,
+                surfaceContainerLowest = luminous,
+                surfaceContainerLow = lerp(mist, base.primary, 0.03f),
+                surfaceContainer = lerp(luminous, base.primary, 0.025f),
+                outlineVariant = lerp(base.outlineVariant, base.primary, 0.12f),
+            )
+        }
+    }
+
+    AppVisualStyle.EDITORIAL -> {
+        if (dark) {
+            val inkCanvas = Color(0xFF07080A)
+            base.copy(
+                background = inkCanvas,
+                surface = inkCanvas,
+                surfaceContainerLowest = Color(0xFF050608),
+                surfaceContainerLow = Color(0xFF0E1014),
+                surfaceContainer = Color(0xFF111318),
+                surfaceContainerHigh = Color(0xFF191C24),
+                outlineVariant = Color(0xFF262A34),
+            )
+        } else {
+            val paper = Color(0xFFFAFAFA)
+            base.copy(
+                background = paper,
+                surface = paper,
+                surfaceContainerLowest = Color(0xFFFFFFFF),
+                surfaceContainerLow = Color(0xFFF4F4F6),
+                surfaceContainer = Color(0xFFFFFFFF),
+                surfaceContainerHigh = Color(0xFFECEEF2),
+                outlineVariant = Color(0xFFE0E2E8),
+            )
+        }
     }
 }
 
 /**
  * 按预设算出配色。
- *
- * 单独抽出来是给「外观」页做实时预览用的 —— 预览某套配色时，当前主题还不是它。
  */
 @Composable
 fun rememberAppColorScheme(

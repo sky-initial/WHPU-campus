@@ -79,7 +79,7 @@ import com.zzupocket.app.ui.about.WhpuAboutScreen
 import com.zzupocket.app.ui.about.WhpuUpdateDialog
 import com.zzupocket.app.ui.campus.CampusServiceScreen
 import com.zzupocket.app.ui.campus.LibraryServicesScreen
-import com.zzupocket.app.ui.campus.WhpuMoreScreen
+import com.zzupocket.app.ui.campus.WhpuCampusHubScreen
 import com.zzupocket.app.ui.focus.FocusScreen
 import com.zzupocket.app.ui.focus.FocusStatsScreen
 import com.zzupocket.app.ui.schedule.BackgroundCropScreen
@@ -91,6 +91,7 @@ import com.zzupocket.app.ui.schedule.ScheduleScreen
 import com.zzupocket.app.ui.schedule.WallpaperLayers
 import com.zzupocket.app.ui.schedule.rememberScheduleBackground
 import com.zzupocket.app.ui.settings.AppearanceScreen
+import com.zzupocket.app.ui.settings.WhpuSettingsScreen
 import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 import com.zzupocket.app.ui.today.TodayScreen
 
@@ -98,13 +99,12 @@ enum class Destination(
     val route: String,
     val label: String,
     val icon: ImageVector,
-    /** 未选中态用线性版本（M3 惯例：outlined ↔ filled 区分选中），悬浮胶囊 dock 用 */
     val outlinedIcon: ImageVector,
 ) {
-    TODAY(AppRoutes.TODAY, "今天", Icons.Filled.Today, Icons.Outlined.Today),
+    TODAY(AppRoutes.TODAY, "此刻", Icons.Filled.Today, Icons.Outlined.Today),
     SCHEDULE(AppRoutes.SCHEDULE, "课表", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    CAMPUS(AppRoutes.CAMPUS, "校园", Icons.Filled.Apps, Icons.Outlined.Apps),
     FOCUS(AppRoutes.FOCUS, "专注", Icons.Filled.Timer, Icons.Outlined.Timer),
-    CAMPUS(AppRoutes.CAMPUS, "更多", Icons.Filled.Apps, Icons.Outlined.Apps),
 }
 
 /** 非 tab 的全屏页面：这些路由下不显示底部导航栏 */
@@ -126,6 +126,7 @@ private const val ROUTE_CARD = AppRoutes.CARD
 private const val ROUTE_LIBRARY = "library_web"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
+private const val ROUTE_SETTINGS = "settings"
 
 /** "重新裁剪"时用这个占位值代替相册 URI */
 private const val CROP_SOURCE_SAVED = "saved"
@@ -271,6 +272,9 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                         onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
                         onOpenCard = { navController.navigate(ROUTE_CARD) },
                         onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        hasUpdate = hasUpdate,
                     )
                 }
                 composable(Destination.SCHEDULE.route) {
@@ -286,6 +290,19 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
                 }
                 composable(Destination.CAMPUS.route) {
+                    WhpuCampusHubScreen(
+                        hasUpdate = hasUpdate,
+                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        onOpenCard = { navController.navigate(ROUTE_CARD) },
+                        onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
+                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                        onOpenExams = { navController.navigate(ROUTE_EXAMS) },
+                        onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                        onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
+                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                    )
+                }
+                composable(ROUTE_SETTINGS) {
                     var showExport by remember { mutableStateOf(false) }
                     var showUpdate by remember { mutableStateOf(false) }
                     if (showExport) {
@@ -294,19 +311,15 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     if (showUpdate) {
                         WhpuUpdateDialog(currentVersion = currentVersion, onDismiss = { showUpdate = false })
                     }
-                    WhpuMoreScreen(
+                    WhpuSettingsScreen(
                         currentVersion = currentVersion,
                         remoteVersion = remoteRelease?.version,
                         hasUpdate = hasUpdate,
-                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
-                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
-                        onOpenExams = { navController.navigate(ROUTE_EXAMS) },
-                        onOpenExport = { showExport = true },
-                        onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
-                        onOpenCard = { navController.navigate(ROUTE_CARD) },
-                        onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
-                        onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                        onBack = { navController.popBackStack() },
                         onOpenAppearance = { navController.navigate(ROUTE_APPEARANCE) },
+                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                        onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
+                        onOpenExport = { showExport = true },
                         onOpenUpdate = { showUpdate = true },
                         onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
                     )
@@ -445,137 +458,14 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 // 窄软方向影 + 上缘受光的 bevel 才是"物体浮在纸上"的读法）。
                 // 现在它不再吃掉内容区，滚动内容从胶囊底下穿过 —— 真正的悬浮。
                 if (showBottomBar) {
-                    Box(Modifier.align(Alignment.BottomCenter)) {
-                        Surface(
-                            shape = RoundedCornerShape(30.dp),
-                            color = dockContainerColor,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                            border = BorderStroke(
-                                0.6.dp,
-                                Brush.verticalGradient(
-                                    if (dark) {
-                                        listOf(
-                                            Color.White.copy(alpha = 0.16f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                        )
-                                    } else {
-                                        listOf(
-                                            Color.White.copy(alpha = 0.7f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                        )
-                                    },
-                                ),
-                            ),
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
-                                .fillMaxWidth()
-                                .height(62.dp)
-                                .shadow(
-                                    elevation = if (dark) 10.dp else 6.dp,
-                                    shape = RoundedCornerShape(30.dp),
-                                    ambientColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.12f),
-                                    spotColor = Color.Black.copy(alpha = if (dark) 0.5f else 0.14f),
-                                    clip = false,
-                                ),
-                        ) {
-                            Row(
-                                Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Destination.entries.forEach { destination ->
-                                    val selected = currentRoute == destination.route
-                                    val pillColor by animateColorAsState(
-                                        targetValue = if (selected) {
-                                            if (dark) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                                            } else {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                                            }
-                                        } else {
-                                            Color.Transparent
-                                        },
-                                        animationSpec = tween(180),
-                                        label = "dockPill",
-                                    )
-                                    val contentColor by animateColorAsState(
-                                        targetValue = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        animationSpec = tween(180),
-                                        label = "dockTint",
-                                    )
-                                    val scale by animateFloatAsState(
-                                        targetValue = if (selected) 1.04f else 1f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
-                                        label = "dockScale",
-                                    )
-                                    val interaction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clickable(
-                                                interactionSource = interaction,
-                                                indication = null,
-                                                onClick = { switchTab(destination.route) },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .graphicsLayer {
-                                                    scaleX = scale
-                                                    scaleY = scale
-                                                }
-                                                .clip(RoundedCornerShape(22.dp))
-                                                .background(pillColor)
-                                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                        ) {
-                                            Box {
-                                                Icon(
-                                                    if (selected) destination.icon else destination.outlinedIcon,
-                                                    contentDescription = destination.label,
-                                                    tint = contentColor,
-                                                    modifier = Modifier.size(21.dp),
-                                                )
-                                                if (destination == Destination.CAMPUS && hasUpdate) {
-                                                    Box(
-                                                        Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .offset(x = 3.dp, y = (-2).dp)
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(MaterialTheme.colorScheme.error),
-                                                    )
-                                                }
-                                            }
-                                            Spacer(Modifier.height(1.dp))
-                                            Text(
-                                                text = destination.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = contentColor,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    AdaptiveBottomDock(
+                        destinations = Destination.entries,
+                        currentRoute = currentRoute,
+                        hasUpdate = hasUpdate,
+                        transparentBar = transparentBar,
+                        onSelect = { switchTab(it.route) },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
                 }
             }
         }

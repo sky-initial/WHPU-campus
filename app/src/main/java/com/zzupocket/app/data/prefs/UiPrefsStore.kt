@@ -47,6 +47,14 @@ enum class BlockBorder { NONE, SOLID, DASHED }
 enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 /**
+ * 全应用视觉风格体系（外观设置中自由切换）：
+ * - [TACTILE]：硬件原子质感（默认）—— 哑光石膏/钛黑基底 + 雕塑高对比模块 + 精密机械仪表
+ * - [FLUID]：流体光感 —— 顶部呼吸环境光晕 + 透光玻璃层级
+ * - [EDITORIAL]：瑞士极简编辑风 —— 纯净画布 + 0.5dp 建筑细线 + 去冗余边框
+ */
+enum class AppVisualStyle { TACTILE, FLUID, EDITORIAL }
+
+/**
  * 全应用配色预设。
  *
  * [DYNAMIC] = 跟随系统壁纸的动态取色（最接近原生 Android 的默认观感）；
@@ -102,6 +110,8 @@ data class UiPrefs(
     val themePreset: ThemePreset = ThemePreset.DYNAMIC,
     /** 深浅色（默认跟随系统） */
     val darkMode: DarkMode = DarkMode.SYSTEM,
+    /** 全应用视觉风格（默认硬件原子质感） */
+    val visualStyle: AppVisualStyle = AppVisualStyle.TACTILE,
     /**
      * 两个槽位**各自**的房间可读名（如"柳园20号楼 101"）。
      *
@@ -181,6 +191,8 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
                 ?: ThemePreset.DYNAMIC,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
                 ?: DarkMode.SYSTEM,
+            visualStyle = p[KEY_VISUAL_STYLE]?.let { runCatching { AppVisualStyle.valueOf(it) }.getOrNull() }
+                ?: AppVisualStyle.TACTILE,
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             acRoomLabel = p[KEY_AC_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             updateMutedVersion = p[KEY_UPDATE_MUTED]?.takeIf { it.isNotBlank() },
@@ -225,6 +237,8 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
     suspend fun setThemePreset(v: ThemePreset) = store.edit { p -> p[KEY_THEME_PRESET] = v.name }
 
     suspend fun setDarkMode(v: DarkMode) = store.edit { p -> p[KEY_DARK_MODE] = v.name }
+
+    suspend fun setVisualStyle(v: AppVisualStyle) = store.edit { p -> p[KEY_VISUAL_STYLE] = v.name }
 
     /**
      * 写**其中一路**的房间可读名。
@@ -339,6 +353,7 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
         val KEY_BG_VERSION = intPreferencesKey("grid_bg_version")
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
+        val KEY_VISUAL_STYLE = stringPreferencesKey("visual_style")
 
         /** 旧的单槽位房间名（历史遗留）：已不再读写，留着只是没去动老用户的存储 */
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")

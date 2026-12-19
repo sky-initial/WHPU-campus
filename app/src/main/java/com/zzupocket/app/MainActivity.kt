@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             ZZUPocketTheme(
                 darkMode = prefs.darkMode,
                 preset = prefs.themePreset,
+                visualStyle = prefs.visualStyle,
             ) {
                 AppNav(initialRoute = widgetRoute, routeToken = routeToken)
             }
