@@ -114,9 +114,18 @@ fun FocusScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("专注") },
+                title = {
+                    Text(
+                        text = "专注",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                },
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 actions = {
                     IconButton(onClick = onOpenStats) {
                         Icon(Icons.Filled.Insights, contentDescription = "学习统计")

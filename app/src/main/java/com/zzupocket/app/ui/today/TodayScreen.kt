@@ -1,16 +1,11 @@
 package com.zzupocket.app.ui.today
 
-import com.zzupocket.app.ui.campus.formatted
-import com.zzupocket.app.ui.campus.title
-import com.zzupocket.app.ui.campus.unitNote
-
-import com.zzupocket.app.core.AppGraph
-
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,62 +14,57 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AcUnit
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.LocalLibrary
-import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.MeetingRoom
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.LocalLibrary
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import com.zzupocket.app.ui.components.GlassCard
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zzupocket.app.domain.EnergyStats
+import com.zzupocket.app.core.AppGraph
+import com.zzupocket.app.data.whpu.WhpuElectricityReading
+import com.zzupocket.app.data.whpu.WhpuTerm
+import com.zzupocket.app.data.whpu.cardDateTime
+import com.zzupocket.app.ui.campus.formatted
+import com.zzupocket.app.ui.components.GlassCard
+import com.zzupocket.app.ui.components.StatusPill
+import com.zzupocket.app.ui.components.TintedIconBadge
 import com.zzupocket.app.ui.nav.DOCK_CLEARANCE
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.tabular
 import java.util.Locale
 
-private val TIME_FMT = SimpleDateFormat("HH:mm", Locale.getDefault())
-
 /**
- * 「今天」页 —— 首页。
- *
- * 结构：**今天的时间轴**（上课 / 已完成的专注）+ 今天的日程 + 几张现成数据的卡片（电费、校园卡）。
- * 时间轴只做"我这一天长什么样"，不做成就/打卡那套通用番茄钟的东西，
- * 也不画课间空档、不提示"够不够一个番茄"—— 那些是替用户做安排，属于噪音。
+ * 「今天」首页 —— Bento 仪表盘布局：
+ * 顶部大字日期与教学周 → 今日考试（如有）→ 今日时间轴主卡 →
+ * 宿舍电费 & 校园卡 2 列并排大数字卡 → 图书馆 & 考试安排快捷行。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TodayScreen(
     onOpenLogin: () -> Unit,
@@ -87,355 +77,397 @@ fun TodayScreen(
     timelineVm: TodayTimelineViewModel = viewModel(),
     cardVm: TodayCardViewModel = viewModel(),
 ) {
-    val electricity by remember { AppGraph.whpuElectricityRepository.observeCurrent() }
-        .collectAsStateWithLifecycle(initialValue = null)
+    val electricityFlow = remember { AppGraph.whpuElectricityRepository.observeCurrent() }
+    val electricity by electricityFlow.collectAsStateWithLifecycle(initialValue = null)
     val timeline by timelineVm.state.collectAsStateWithLifecycle()
     val card by cardVm.state.collectAsStateWithLifecycle()
-    val semesters by AppGraph.scheduleRepository.observeSemesters().collectAsStateWithLifecycle(initialValue = emptyList())
-    val realSchedule = semesters.any { it.isCurrent && com.zzupocket.app.data.whpu.WhpuTerm.fromSemesterId(it.id) != null }
+    val semestersFlow = remember { AppGraph.scheduleRepository.observeSemesters() }
+    val semesters by semestersFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val realSchedule = remember(semesters) {
+        semesters.any { it.isCurrent && WhpuTerm.fromSemesterId(it.id) != null }
+    }
 
-    // 从登录页返回、或从后台切回来时重新确认登录态并补一次刷新。
-    // 少了这一步，登录成功回到「今天」仍会显示"未登录"——因为 ViewModel 不会重建。
-    // 时间轴和校园卡也要重算：刚在专注页记完一笔，回到这里就该看到。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         timelineVm.reload()
         cardVm.reload()
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("今天") },
-                actions = {
-                    IconButton(onClick = onOpenDiagnostics) {
-                        Icon(Icons.Filled.MoreHoriz, contentDescription = "服务接入状态")
-                    }
-                },
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 14.dp,
+            bottom = DOCK_CLEARANCE + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // 头部：大字「今天」+ 日期/周次副标题 + WHPU Pocket 胶囊
+        item(key = "header") {
+            TodayHeroHeader(
+                dateText = timeline.dateText,
+                week = timeline.week,
+                realSchedule = realSchedule,
             )
+        }
+
+        // 未导入真实课表时的温和引导卡
+        if (!realSchedule) {
+            item(key = "demo_prompt") {
+                DemoPromptCard(
+                    onOpenLogin = onOpenLogin,
+                    onOpenSchedule = onOpenSchedule,
+                )
+            }
+        }
+
+        // 今日考试（仅在有学期且需要展示时渲染）
+        item(key = "today_exams") {
+            TodayExamsCard(onOpenExams)
+        }
+
+        // 今日时间轴主卡
+        item(key = "today_timeline") {
+            TodayTimelineCard(state = timeline, onOpenSchedule = onOpenSchedule)
+        }
+
+        // 自定义日程（无则自动不占空间）
+        if (timeline.customEntries.isNotEmpty()) {
+            item(key = "custom_schedule") {
+                TodayCustomScheduleCard(
+                    entries = timeline.customEntries,
+                    onOpenSchedule = onOpenSchedule,
+                )
+            }
+        }
+
+        // Bento 双列主指标：宿舍电费 + 校园卡
+        item(key = "bento_metrics") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BentoElectricityCard(
+                    reading = electricity?.selected,
+                    onClick = onOpenElectricity,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                BentoCampusCard(
+                    state = card,
+                    onClick = onOpenCard,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+
+        // Bento 双列快捷入口：图书馆 + 考试安排
+        item(key = "bento_shortcuts") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                QuickEntryTile(
+                    icon = Icons.Rounded.LocalLibrary,
+                    title = "图书馆",
+                    subtitle = "借阅与座位",
+                    onClick = onOpenLibrary,
+                    modifier = Modifier.weight(1f),
+                )
+                QuickEntryTile(
+                    icon = Icons.Rounded.EventNote,
+                    title = "考试安排",
+                    subtitle = "日程与倒计时",
+                    onClick = onOpenExams,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayHeroHeader(
+    dateText: String,
+    week: Int?,
+    realSchedule: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "今天",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            val sub = buildString {
+                if (dateText.isNotBlank()) append(dateText)
+                if (week != null) {
+                    if (isNotEmpty()) append(" · ")
+                    append("第 $week 周")
+                }
+                if (isEmpty()) {
+                    append(if (realSchedule) "本地缓存 · 北京时间" else "演示课表")
+                }
+            }
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        StatusPill(
+            text = if (realSchedule) "WHPU Pocket" else "演示模式",
+        )
+    }
+}
+
+@Composable
+private fun DemoPromptCard(
+    onOpenLogin: () -> Unit,
+    onOpenSchedule: () -> Unit,
+) {
+    val dark = LocalIsDarkTheme.current
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = if (dark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
         },
-    ) { padding ->
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TintedIconBadge(icon = Icons.Rounded.School)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "尚未导入学校课表",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "登录教务同步真实课表，之后全程支持离线查看",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onOpenLogin,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Rounded.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("登录并导入课表")
+                }
+                FilledTonalButton(
+                    onClick = onOpenSchedule,
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text("看演示课表")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BentoElectricityCard(
+    reading: WhpuElectricityReading?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isLow = remember(reading) {
+        reading?.value?.number?.toDoubleOrNull()?.let { it < 15.0 } == true
+    }
+    GlassCard(onClick = onClick, modifier = modifier) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState())
-                // 悬浮 dock 是覆盖层：内容从胶囊底下穿过，这里垫出尾部余量，
-                // 让"校园卡"那最后一个卡能完整滚出胶囊（见 DOCK_CLEARANCE）。
-                .padding(bottom = DOCK_CLEARANCE),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Spacer(Modifier.height(4.dp))
-
-            if (realSchedule) {
-                Text("学校课表 · 本地缓存 · 北京时间", style = MaterialTheme.typography.labelMedium)
-            } else {
-                DemoPromptCard(onOpenSchedule)
-                Button(onClick = onOpenLogin) { Text("登录学校并导入课表") }
-            }
-
-            // ① 今天的时间轴：上课 / 已完成的专注（课间空档不画，见 TodayTimelineCard 的注释）
-            TodayExamsCard(onOpenExams)
-
-            TodayTimelineCard(state = timeline, onOpenSchedule = onOpenSchedule)
-
-            // ② 今天的日程：自己在课表里加的（没有就不显示这张卡）
-            TodayCustomScheduleCard(
-                entries = timeline.customEntries,
-                onOpenSchedule = onOpenSchedule,
-            )
-
-            // ②.5 快速入口（和非学习页同款的一行式）：
-            LibraryEntryCard(
-                icon = Icons.Filled.LocalLibrary,
-                title = "图书馆",
-                subtitle = "图书借阅 · 座位预约 · 官方网页",
-                onOpen = onOpenLibrary,
-            )
-
-            // Read the same selected room and timestamp as the native page and widget.
-            Card(onClick = onOpenElectricity, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("宿舍电费", style = MaterialTheme.typography.titleMedium)
-                    val reading = electricity?.selected
-                    if (reading == null) Text("选择房间后查询 · 官方网页可用")
-                    else {
-                        Text(reading.room.label, style = MaterialTheme.typography.bodyMedium)
-                        Text(reading.value.title, style = MaterialTheme.typography.labelLarge)
-                        Text(reading.value.formatted, style = MaterialTheme.typography.headlineSmall)
-                        if (reading.value.unitNote.isNotEmpty()) Text(reading.value.unitNote,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text("本地缓存 · 更新于 ${com.zzupocket.app.data.whpu.cardDateTime(reading.fetchedAt)}",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-
-            // 校园卡只显示当前选中卡的离线快照。
-            TodayCardBalanceCard(state = card, onOpen = onOpenCard)
-
-            Spacer(Modifier.height(4.dp))
-        }
-    }
-}
-
-@Composable
-private fun DemoPromptCard(onOpenSchedule: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("演示模式", style = MaterialTheme.typography.titleMedium)
-            Text("当前课表、校区和作息均为示例，可登录学校导入真实课表。", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onOpenSchedule) {
-                Text("查看演示课表")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ElectricityCard(
-    state: TodayUiState,
-    onRefresh: () -> Unit,
-    onOpenLogin: () -> Unit,
-    onOpen: () -> Unit,
-) {
-    val allEmpty = state.light.kwh == null && state.ac.kwh == null
-
-    GlassCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.size(8.dp))
-                Text("宿舍电量", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TintedIconBadge(
+                    icon = Icons.Rounded.Bolt,
+                    tint = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                )
                 Spacer(Modifier.weight(1f))
-                if (state.loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                } else {
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新")
-                    }
+                if (isLow) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error),
+                    )
                 }
             }
-
-            if (allEmpty && state.light.error == null && state.ac.error == null) {
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    if (state.loggedIn) "还没有读数，点右上角刷新试试" else "登录后查看",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "宿舍电费",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (!state.loggedIn) {
-                    OutlinedButton(onClick = onOpenLogin) { Text("去登录") }
-                }
-                return@Column
-            }
-
-            // 只有一路表计的楼（亿达学生公寓、洛阳校区、留学生公寓）就显示一行「电量」，
-            // 别摆一个空的空调行；两套表计时才分开显示（独立账户，余额不能互抵，不做合计）
-            val single = (state.light.roomId.isNotBlank() && state.ac.roomId.isBlank()) ||
-                (state.light.roomId.isBlank() && state.ac.roomId.isNotBlank())
-            if (single) {
-                val meter = state.light.takeIf { it.roomId.isNotBlank() } ?: state.ac
-                MeterRow(
-                    icon = Icons.Filled.Bolt,
-                    label = "电量",
-                    meter = meter,
+                Text(
+                    text = reading?.value?.formatted ?: "未查询",
+                    style = MaterialTheme.typography.headlineMedium.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            } else {
-                MeterRow(
-                    icon = Icons.Filled.Lightbulb,
-                    label = "照明",
-                    meter = state.light,
+                Text(
+                    text = reading?.let {
+                        it.room.label.ifBlank { "更新于 ${cardDateTime(it.fetchedAt)}" }
+                    } ?: "点此选房间查询",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                MeterRow(
-                    icon = Icons.Filled.AcUnit,
-                    label = "空调",
-                    meter = state.ac,
-                )
-            }
-
-            if (state.roomHint.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = state.roomHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    val newest = listOfNotNull(state.light.fetchedAt, state.ac.fetchedAt).maxOrNull()
-                    val oldest = listOfNotNull(state.light.fetchedAt, state.ac.fetchedAt).minOrNull()
-                    val label = when {
-                        newest == null -> "尚无数据"
-                        oldest == null || newest == oldest -> "数据截至 ${TIME_FMT.format(Date(newest))}"
-                        else -> "数据截至 ${TIME_FMT.format(Date(oldest))} ~ ${TIME_FMT.format(Date(newest))}"
-                    }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.stale) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-            }
-
-            // 近 7 天迷你趋势 + 摘要行：数字给在门口，完整柱状图去电费页看（整卡可点）
-            if (state.trendTotalKwh > 0.0) {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                MiniTrend(state.trend)
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "近 7 天合计 ${formatKwh(state.trendTotalKwh)} 度 · 约 ¥${formatKwh(state.trendCost)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            listOfNotNull(state.light.error, state.ac.error).distinct().forEach {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
     }
 }
 
 @Composable
-private fun MeterRow(icon: ImageVector, label: String, meter: MeterUi) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.width(48.dp))
-
-        if (meter.kwh == null) {
-            Text(
-                text = if (meter.error != null) "查询失败" else "—",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                text = "${formatKwh(meter.kwh)} 度",
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            Spacer(Modifier.width(8.dp))
-            if (meter.kwh < 0) {
-                Text(
-                    "已欠费",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
+private fun BentoCampusCard(
+    state: TodayCardUi,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dark = LocalIsDarkTheme.current
+    val accent = if (dark) Color(0xFF4ADE80) else MaterialTheme.colorScheme.tertiary
+    GlassCard(onClick = onClick, modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TintedIconBadge(
+                    icon = Icons.Rounded.CreditCard,
+                    tint = MaterialTheme.colorScheme.primary,
+                    size = 34.dp,
+                    iconSize = 18.dp,
                 )
-            } else if (meter.kwh < EnergyStats.LOW_KWH) {
+                Spacer(Modifier.weight(1f))
+                if (state.balance != null) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    "电量偏低",
+                    text = "校园卡",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = state.balance?.let { "¥ ${String.format(Locale.US, "%.2f", it)}" } ?: "未同步",
+                    style = MaterialTheme.typography.headlineMedium.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (state.balance != null) {
+                        "今日支出 ¥ ${String.format(Locale.US, "%.2f", state.todaySpend)}"
+                    } else {
+                        "点此登录同步余额"
+                    },
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-private fun formatKwh(v: Double): String =
-    if (v == v.toLong().toDouble()) v.toLong().toString() else String.format(Locale.US, "%.2f", v)
-
-/**
- * 快速入口卡（今天页）：一行紧凑卡，「更多」页 Entry 的首页变体。不做多余装饰。
- */
 @Composable
-private fun LibraryEntryCard(
+private fun QuickEntryTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onOpen: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    GlassCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+    GlassCard(onClick = onClick, modifier = modifier) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
+            TintedIconBadge(icon = icon, size = 34.dp, iconSize = 18.dp)
             Spacer(Modifier.width(10.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-            )
-        }
-    }
-}
-
-/**
- * 7 天用电迷你柱：照明（主色）在上、空调（第三色）在下，双色堆叠、无轴无标签。
- * 高度按 7 天里"照明+空调"最大的那天归一化 —— 只求一眼看出哪天用得多。
- */
-@Composable
-private fun MiniTrend(bars: List<UsageTrendBar>) {
-    val maxTotal = bars.maxOf { it.light + it.ac }.coerceAtLeast(0.1)
-    Row(
-        modifier = Modifier.fillMaxWidth().height(32.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        bars.forEach { bar ->
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val totalDp = 32.0 * (bar.light + bar.ac) / maxTotal
-                if (totalDp > 0.5) {
-                    val lightDp = 32.0 * bar.light / maxTotal
-                    if (lightDp >= 1.0) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(0.55f)
-                                .height(lightDp.dp)
-                                .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth(0.55f)
-                            .height((32.0 * bar.ac / maxTotal).dp)
-                            .background(MaterialTheme.colorScheme.tertiary),
-                    )
-                } else {
-                    Spacer(Modifier.height(2.dp))
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

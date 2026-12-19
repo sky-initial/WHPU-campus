@@ -14,7 +14,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import com.zzupocket.app.ui.components.CollapsibleSection
 import com.zzupocket.app.ui.components.WhpuTermSelector
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -65,6 +68,7 @@ fun WhpuLoginScreen(
     var dateError by remember { mutableStateOf<String?>(null) }
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var confirmClearSession by rememberSaveable { mutableStateOf(false) }
+    var cancelViewportFix by remember { mutableStateOf<(() -> Unit)?>(null) }
     val controlsMaxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.42f
     var year by rememberSaveable { mutableIntStateOf(WhpuCalendar.today().let { if (it.monthValue >= 9) it.year else it.year - 1 }) }
     var termCode by rememberSaveable { mutableStateOf("3") }
@@ -126,6 +130,8 @@ fun WhpuLoginScreen(
     DisposableEffect(Unit) {
         onDispose {
             syncJob?.cancel()
+            cancelViewportFix?.invoke()
+            cancelViewportFix = null
             val view = webView
             webView = null
             view?.stopLoading()
@@ -183,40 +189,70 @@ fun WhpuLoginScreen(
         }) { Text("清除登录状态") } },
     )
     Scaffold(
-        topBar = { TopAppBar(title = { Text(if (signInOnly) "学校登录" else "学校登录与课表同步") }, navigationIcon = {
-            TextButton(onClick = onBack) { Text(if (signInOnly) "返回$queryName" else "返回") }
-        }) },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (signInOnly) "学校登录" else "学校登录与课表同步",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
+                navigationIcon = {
+                    if (signInOnly) {
+                        TextButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("返回$queryName")
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             CollapsibleSection(
                 title = if (busy) "正在同步…" else if (signInOnly) "登录操作" else "$year—${year + 1} · ${if (termCode == "3") "第一学期" else "第二学期"} · 同步操作",
-                expanded = controlsExpanded, onExpandedChange = { controlsExpanded = it },
+                expanded = controlsExpanded,
+                onExpandedChange = { controlsExpanded = it },
+                modifier = Modifier.padding(horizontal = 8.dp),
             ) {
-                Column(Modifier.heightIn(max = controlsMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.heightIn(max = controlsMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!signInOnly) WhpuTermSelector(term, enabled = !busy, onSelect = { year = it.year; termCode = it.code })
                     Text(message, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(enabled = !busy && (signInOnly || academicPage), onClick = {
                             if (signInOnly) onImported() else startSync()
                         }) {
                             Text(if (signInOnly) "返回${queryName}" else if (busy) "同步中…" else "同步到课表")
                         }
-                        if (syncJob?.isActive == true) TextButton(onClick = {
+                        if (syncJob?.isActive == true) OutlinedButton(onClick = {
                             syncJob?.cancel()
                             message = "已取消同步，原缓存保留。"
                         }) { Text("取消同步") }
-                        if (imported) TextButton(onClick = onImported) { Text("查看课表") }
-                        TextButton(enabled = !busy, onClick = { confirmClearSession = true }) {
+                        if (imported) FilledTonalButton(onClick = onImported) { Text("查看课表") }
+                        OutlinedButton(enabled = !busy, onClick = { confirmClearSession = true }) {
                             Text("清除网页登录态 / 换账号")
                         }
+                        TextButton(enabled = !busy, onClick = {
+                            message = "正在返回教务系统，已保留学校登录状态。"
+                            beginPageLoad()
+                            webView?.loadUrl(WhpuWebPolicy.LOGIN)
+                        }) { Text("返回教务") }
                     }
-                    Text("学校页面：$host", style = MaterialTheme.typography.labelSmall)
-                    TextButton(enabled = !busy, onClick = {
-                        message = "正在返回教务系统，已保留学校登录状态。"
-                        beginPageLoad()
-                        webView?.loadUrl(WhpuWebPolicy.LOGIN)
-                    }) { Text("返回教务") }
+                    Text("学校页面：$host", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             SingleChoiceSegmentedButtonRow(
@@ -258,6 +294,10 @@ fun WhpuLoginScreen(
                     setBackgroundColor(android.graphics.Color.WHITE)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.builtInZoomControls = false
+                    settings.displayZoomControls = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -282,6 +322,8 @@ fun WhpuLoginScreen(
                             return !allowed
                         }
                         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                            cancelViewportFix?.invoke()
+                            cancelViewportFix = null
                             if (syncJob?.isActive == true) {
                                 syncJob?.cancel()
                                 message = "学校页面已跳转，本次同步已取消，原缓存保留。"
@@ -294,6 +336,11 @@ fun WhpuLoginScreen(
                         }
                         override fun onPageFinished(view: WebView, url: String) {
                             academicPage = pageError == null && url == view.url && WhpuWebPolicy.isAcademic(url)
+                            if (pageError == null && WhpuWebPolicy.allows(url)) {
+                                cancelViewportFix?.invoke()
+                                cancelViewportFix = com.zzupocket.app.ui.web.WebViewVhFix.install(view)
+                                com.zzupocket.app.ui.web.WebViewOverlayClampFix.install(view)
+                            }
                             if (academicPage && message == "正在通过 HTTPS 返回教务系统…") {
                                 message = if (signInOnly) "已返回教务页面。登录完成后返回${queryName}并刷新。" else "已返回教务页面。完成学校登录后点击“同步到课表”，导入成功后再设置日期。"
                             }

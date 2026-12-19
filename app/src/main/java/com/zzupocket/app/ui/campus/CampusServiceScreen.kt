@@ -13,7 +13,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.EventSeat
+import androidx.compose.material.icons.rounded.LocalLibrary
 import androidx.compose.material3.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import com.zzupocket.app.ui.components.AppTopBar
+import com.zzupocket.app.ui.components.GlassCard
+import com.zzupocket.app.ui.components.InlineMessageBanner
+import com.zzupocket.app.ui.components.TintedIconBadge
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +72,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
         cancelPendingFix()
         if (cleared || !view.isAttachedToWindow || url == null || !service.allows(url)) return
         cancelViewportFix = com.zzupocket.app.ui.web.WebViewVhFix.install(view)
+        com.zzupocket.app.ui.web.WebViewOverlayClampFix.install(view)
         if (service != WhpuCampusService.SEAT && Uri.parse(url).host == "e.whpu.edu.cn") {
             view.evaluateJavascript(com.zzupocket.app.ui.web.PortalViewportFix.JS, null)
         }
@@ -276,12 +286,11 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
     DisposableEffect(model, context) {
         onDispose { model.detach(context) }
     }
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(service.title) }, navigationIcon = {
-            TextButton(onClick = onBack) { Text("返回") }
-        })
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { AppTopBar(title = service.title, onBack = onBack) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                 Text(service.instruction, style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -327,24 +336,71 @@ internal fun openExternalPayment(context: Context, url: String): String? = try {
     "无法拉起微信支付，可在浏览器中继续充值。"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryServicesScreen(onBack: () -> Unit, onSeat: () -> Unit) {
     val context = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
-    Scaffold(topBar = { TopAppBar(title = { Text("图书馆") }, navigationIcon = {
-        TextButton(onClick = onBack) { Text("返回") }
-    }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("图书借阅", style = MaterialTheme.typography.titleMedium)
-            Text("打开学校书目检索系统，使用图书馆账号登录后查看借阅情况。")
-            Button(onClick = { error = openCampusBrowser(context, LIBRARY_ENTRY) }) { Text("在浏览器打开图书借阅") }
-            HorizontalDivider()
-            Text("座位预约", style = MaterialTheme.typography.titleMedium)
-            Text("进入学校超星预约页面，选择校区、阅览室和使用时间。")
-            Button(onClick = onSeat) { Text("打开座位预约") }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { AppTopBar(title = "图书馆", onBack = onBack, centered = true) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TintedIconBadge(icon = Icons.Rounded.LocalLibrary)
+                        Spacer(Modifier.width(12.dp))
+                        Text("图书借阅", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "打开学校书目检索系统，使用图书馆账号登录后查看当前借阅与到期情况。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = { error = openCampusBrowser(context, LIBRARY_ENTRY) },
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("在浏览器打开图书借阅")
+                    }
+                }
+            }
+
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TintedIconBadge(icon = Icons.Rounded.EventSeat)
+                        Spacer(Modifier.width(12.dp))
+                        Text("座位预约", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "进入学校超星预约页面，选择校区、阅览室和使用时间。预约、取消和签到均由本人操作。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = onSeat,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("打开座位预约")
+                    }
+                }
+            }
+
+            error?.let { InlineMessageBanner(text = it, isError = true) }
         }
     }
 }

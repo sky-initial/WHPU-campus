@@ -1,19 +1,31 @@
 package com.zzupocket.app.ui.nav
 
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,10 +45,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -65,24 +74,24 @@ import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.update.AppUpdate
 import com.zzupocket.app.data.update.UpdateCenter
-import com.zzupocket.app.ui.about.AboutScreen
+import com.zzupocket.app.data.whpu.WhpuCampusService
+import com.zzupocket.app.ui.about.WhpuAboutScreen
 import com.zzupocket.app.ui.about.WhpuUpdateDialog
 import com.zzupocket.app.ui.campus.CampusServiceScreen
 import com.zzupocket.app.ui.campus.LibraryServicesScreen
-import com.zzupocket.app.data.whpu.WhpuCampusService
-import com.zzupocket.app.ui.diag.DiagnosticsScreen
+import com.zzupocket.app.ui.campus.WhpuMoreScreen
 import com.zzupocket.app.ui.focus.FocusScreen
 import com.zzupocket.app.ui.focus.FocusStatsScreen
-import com.zzupocket.app.ui.login.LoginScreen
 import com.zzupocket.app.ui.schedule.BackgroundCropScreen
 import com.zzupocket.app.ui.schedule.CourseOverviewScreen
 import com.zzupocket.app.ui.schedule.DisplaySettingsScreen
 import com.zzupocket.app.ui.schedule.PeriodSettingsScreen
 import com.zzupocket.app.ui.schedule.ScheduleExportDialog
 import com.zzupocket.app.ui.schedule.ScheduleScreen
-import com.zzupocket.app.ui.settings.AppearanceScreen
 import com.zzupocket.app.ui.schedule.WallpaperLayers
 import com.zzupocket.app.ui.schedule.rememberScheduleBackground
+import com.zzupocket.app.ui.settings.AppearanceScreen
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 import com.zzupocket.app.ui.today.TodayScreen
 
 enum class Destination(
@@ -178,10 +187,18 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
         version = prefs.backgroundVersion,
     )
     val transparentBar = wallpaperActive && wallpaper != null && prefs.wallpaperNavBar
-    // dock 胶囊的透明度：壁纸模式尊重"透明导航栏"偏好（更透），其余页面 0.5 ——
-    // 半透明 + 细描边 + 无阴影，是所有页面同一套配方：胶囊融进页面底色，
-    // 不再出现"一圈不是背景色的色带"（surfaceContainerHighest 实底 + 渐变衬底的教训）。
-    val dockAlpha = if (transparentBar) 0.35f else 0.5f
+    val dark = LocalIsDarkTheme.current
+    val dockAlpha = when {
+        transparentBar -> 0.42f
+        dark -> 0.92f
+        else -> 0.94f
+    }
+    val dockContainerColor = if (dark) {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = dockAlpha)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = dockAlpha)
+    }
+    val tabRoutes = remember { Destination.entries.map { it.route }.toSet() }
 
     // 「更多」图标的更新红点：开屏静默查一次（MainActivity），更多页手动查也共享同一份状态。
     // 判定口径在 AppUpdate.shouldShowDot：屏蔽只认具体版本，之后出的新版仍会提醒。
@@ -216,6 +233,34 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 NavHost(
                     navController = navController,
                     startDestination = Destination.TODAY.route,
+                    enterTransition = {
+                        val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
+                        if (isTabSwitch) {
+                            fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                        } else {
+                            slideInHorizontally(
+                                initialOffsetX = { it / 10 },
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ) + fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
+                        }
+                    },
+                    exitTransition = {
+                        val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
+                        if (isTabSwitch) {
+                            fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing))
+                        } else {
+                            fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                        }
+                    },
+                    popEnterTransition = {
+                        fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
+                    },
+                    popExitTransition = {
+                        slideOutHorizontally(
+                            targetOffsetX = { it / 10 },
+                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        ) + fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                    },
                 ) {
                 composable(Destination.TODAY.route) {
                     TodayScreen(
@@ -249,27 +294,22 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     if (showUpdate) {
                         WhpuUpdateDialog(currentVersion = currentVersion, onDismiss = { showUpdate = false })
                     }
-                    Column(Modifier.statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = DOCK_CLEARANCE)) {
-                        Text("校园服务", style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = { navController.navigate(ROUTE_LOGIN) }) { Text("学校登录与课表同步") }
-                        TextButton(onClick = { navController.navigate(ROUTE_GRADES) }) { Text("成绩查询") }
-                        TextButton(onClick = { navController.navigate(ROUTE_EXAMS) }) { Text("考试安排") }
-                        TextButton(onClick = { showExport = true }) { Text("导出课表与日程") }
-                        TextButton(onClick = { navController.navigate(AppRoutes.CLASS_DND) }) { Text("上课免打扰与提醒") }
-                        TextButton(onClick = { navController.navigate(ROUTE_CARD) }) { Text("校园卡") }
-                        TextButton(onClick = { navController.navigate(ROUTE_ELECTRICITY) }) { Text("宿舍电费") }
-                        TextButton(onClick = { navController.navigate(ROUTE_LIBRARY) }) { Text("图书馆") }
-                        TextButton(onClick = { navController.navigate(ROUTE_APPEARANCE) }) { Text("外观设置") }
-                        TextButton(onClick = { showUpdate = true }) {
-                            val label = if (hasUpdate && remoteRelease != null) {
-                                "检查更新（发现新版本 v${remoteRelease!!.version}）"
-                            } else {
-                                "检查更新（当前 v$currentVersion）"
-                            }
-                            Text(label)
-                        }
-                        TextButton(onClick = { navController.navigate(ROUTE_ABOUT) }) { Text("关于") }
-                    }
+                    WhpuMoreScreen(
+                        currentVersion = currentVersion,
+                        remoteVersion = remoteRelease?.version,
+                        hasUpdate = hasUpdate,
+                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                        onOpenExams = { navController.navigate(ROUTE_EXAMS) },
+                        onOpenExport = { showExport = true },
+                        onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
+                        onOpenCard = { navController.navigate(ROUTE_CARD) },
+                        onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
+                        onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                        onOpenAppearance = { navController.navigate(ROUTE_APPEARANCE) },
+                        onOpenUpdate = { showUpdate = true },
+                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                    )
                 }
                 composable(AppRoutes.CLASS_DND) {
                     com.zzupocket.app.ui.dnd.ClassDndScreen(onBack = { navController.popBackStack() })
@@ -282,14 +322,11 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     if (showUpdate) {
                         WhpuUpdateDialog(currentVersion = currentVersion, onDismiss = { showUpdate = false })
                     }
-                    Column(Modifier.statusBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("WHPU Pocket", style = MaterialTheme.typography.titleLarge)
-                        Text("当前版本：v$currentVersion", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                        Text("支持真实课表、成绩、考试、校园卡和电费分组原生查询及离线缓存，未导入课表时展示虚构演示课表。校园卡和电费通过学校网页登录后手动查询，电费显示人民币余额。图书馆使用官方网页，网页内容需联网查看。")
-                        Text("基于 ZZUPocket 开发，保留原项目 MIT 许可证及版权声明。")
-                        TextButton(onClick = { showUpdate = true }) { Text("检查更新") }
-                        TextButton(onClick = { navController.popBackStack() }) { Text("返回") }
-                    }
+                    WhpuAboutScreen(
+                        currentVersion = currentVersion,
+                        onBack = { navController.popBackStack() },
+                        onCheckUpdate = { showUpdate = true },
+                    )
                 }
                 composable(
                     route = "$ROUTE_OVERVIEW/{semesterId}",
@@ -410,80 +447,129 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 if (showBottomBar) {
                     Box(Modifier.align(Alignment.BottomCenter)) {
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = dockAlpha),
+                            shape = RoundedCornerShape(30.dp),
+                            color = dockContainerColor,
                             tonalElevation = 0.dp,
                             shadowElevation = 0.dp,
                             border = BorderStroke(
-                                0.5.dp,
+                                0.6.dp,
                                 Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.25f),
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                    ),
+                                    if (dark) {
+                                        listOf(
+                                            Color.White.copy(alpha = 0.16f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        )
+                                    } else {
+                                        listOf(
+                                            Color.White.copy(alpha = 0.7f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        )
+                                    },
                                 ),
                             ),
                             modifier = Modifier
                                 .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 8.dp)
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
                                 .fillMaxWidth()
-                                .height(56.dp)
+                                .height(62.dp)
                                 .shadow(
-                                    elevation = 6.dp,
-                                    shape = RoundedCornerShape(28.dp),
+                                    elevation = if (dark) 10.dp else 6.dp,
+                                    shape = RoundedCornerShape(30.dp),
+                                    ambientColor = Color.Black.copy(alpha = if (dark) 0.45f else 0.12f),
+                                    spotColor = Color.Black.copy(alpha = if (dark) 0.5f else 0.14f),
                                     clip = false,
                                 ),
                         ) {
                             Row(
-                                Modifier.fillMaxSize(),
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Destination.entries.forEach { destination ->
                                     val selected = currentRoute == destination.route
+                                    val pillColor by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            if (dark) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                            } else {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                            }
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(180),
+                                        label = "dockPill",
+                                    )
+                                    val contentColor by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        animationSpec = tween(180),
+                                        label = "dockTint",
+                                    )
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (selected) 1.04f else 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                        label = "dockScale",
+                                    )
+                                    val interaction = remember { MutableInteractionSource() }
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
-                                            .clickable { switchTab(destination.route) },
+                                            .clickable(
+                                                interactionSource = interaction,
+                                                indication = null,
+                                                onClick = { switchTab(destination.route) },
+                                            ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Box(
+                                        Column(
                                             modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (selected) {
-                                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-                                                    } else {
-                                                        Color.Transparent
-                                                    },
-                                                ),
-                                            contentAlignment = Alignment.Center,
+                                                .graphicsLayer {
+                                                    scaleX = scale
+                                                    scaleY = scale
+                                                }
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(pillColor)
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
                                         ) {
-                                            Icon(
-                                                if (selected) destination.icon else destination.outlinedIcon,
-                                                contentDescription = destination.label,
-                                                tint = if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.size(23.dp),
-                                            )
-                                            // 「检测更新」红点只挂在「更多」图标上：
-                                            // 有新 release 时用户不点进更多页也能看到，
-                                            // 点了就走 switchTab —— 比弹窗打扰温和得多。
-                                            if (destination == Destination.CAMPUS && hasUpdate) {
-                                                Box(
-                                                    Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .offset(x = 1.dp, y = (-1).dp)
-                                                        .size(9.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.error),
+                                            Box {
+                                                Icon(
+                                                    if (selected) destination.icon else destination.outlinedIcon,
+                                                    contentDescription = destination.label,
+                                                    tint = contentColor,
+                                                    modifier = Modifier.size(21.dp),
                                                 )
+                                                if (destination == Destination.CAMPUS && hasUpdate) {
+                                                    Box(
+                                                        Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .offset(x = 3.dp, y = (-2).dp)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.error),
+                                                    )
+                                                }
                                             }
+                                            Spacer(Modifier.height(1.dp))
+                                            Text(
+                                                text = destination.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = contentColor,
+                                                maxLines = 1,
+                                            )
                                         }
                                     }
                                 }
@@ -508,4 +594,4 @@ private fun UnavailableCampusService() {
  * dock 是覆盖层后内容全高滚动（从胶囊底下穿过），达各滚动容器把这个值挂到
  * contentPadding 上，**最后一条内容才能完整滚出胶囊、不再永远压在 dock 底下**。
  */
-val DOCK_CLEARANCE = 88.dp
+val DOCK_CLEARANCE = 96.dp

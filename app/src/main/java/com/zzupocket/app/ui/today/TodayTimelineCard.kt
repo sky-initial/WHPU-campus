@@ -16,15 +16,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.zzupocket.app.ui.components.StatusPill
+import com.zzupocket.app.ui.components.TintedIconBadge
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -246,59 +250,79 @@ fun TodayTimelineCard(
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val dark = LocalIsDarkTheme.current
     GlassCard(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onOpenSchedule),
+        onClick = onOpenSchedule,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                TintedIconBadge(
+                    icon = Icons.Rounded.CalendarMonth,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "今日课表与专注",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (state.courseCount > 0 || state.focusSeconds > 0) {
+                        val meta = buildString {
+                            if (state.courseCount > 0) append("${state.courseCount} 节安排")
+                            if (state.focusSeconds > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("专注 ${FocusStats.humanDuration(state.focusSeconds)}")
+                            }
+                        }
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Icon(
-                    Icons.Filled.CalendarMonth,
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.size(20.dp),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("今天", style = MaterialTheme.typography.titleMedium)
-                state.week?.let {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "第 $it 周",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (state.dateText.isNotEmpty()) {
-                    Text(
-                        text = state.dateText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.outline,
-                )
             }
 
-            if (state.focusSeconds > 0) {
-                Text(
-                    text = buildString {
-                        append("今日专注 ${FocusStats.humanDuration(state.focusSeconds)}")
-                        if (state.focusCount > 0) append(" · ${state.focusCount} 个番茄")
+            state.nextHint?.let { hint ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (dark) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            state.nextHint?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .height(16.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = if (dark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             if (!state.loaded) {
@@ -308,26 +332,30 @@ fun TodayTimelineCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (state.entries.isEmpty()) {
-                Text(
-                    text = "今天没有课，也没有专注记录",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                state.tomorrowHint?.let {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = it,
+                        text = "今天没有课，也没有专注记录",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    state.tomorrowHint?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             } else {
-                HorizontalDivider(Modifier.padding(top = 2.dp))
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
                 TimelineList(state)
-                // 脚注：明天概览（空态的"明天第一节"已经给过了，这里只给有课的日子）
                 state.tomorrowSummary?.let {
                     Text(
                         text = it,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall.tabular(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -339,7 +367,7 @@ fun TodayTimelineCard(
 @Composable
 private fun TimelineList(state: TodayTimelineUi) {
     val entries = state.entries
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         var nowPlaced = false
         entries.forEach { entry ->
             if (!nowPlaced && entry.startMin > state.nowMin) {
@@ -355,17 +383,39 @@ private fun TimelineList(state: TodayTimelineUi) {
 /** 「现在 HH:mm」那条线 */
 @Composable
 private fun NowRow(nowMin: Int) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             text = TodayTimeline.clock(nowMin),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.width(48.dp),
         )
-        Spacer(Modifier.width(24.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = "现在",
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
         )
     }
@@ -374,7 +424,7 @@ private fun NowRow(nowMin: Int) {
 @Composable
 private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
     val ongoing = entry.covers(nowMin)
-    val railColor = MaterialTheme.colorScheme.outlineVariant
+    val railColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val dotColor = when (entry.kind) {
         TimelineKind.COURSE -> entry.colorArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
         TimelineKind.FOCUS -> MaterialTheme.colorScheme.tertiary
@@ -387,29 +437,28 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
     }
 
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        // 左：时间栏
         Column(
             modifier = Modifier.width(48.dp).padding(top = 2.dp),
             horizontalAlignment = Alignment.End,
         ) {
             Text(
                 text = TodayTimeline.clock(entry.startMin),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = if (ongoing) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (ongoing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = TodayTimeline.clock(entry.endMin),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )
         }
         Spacer(Modifier.width(8.dp))
-        // 中：竖轴 + 圆点
         Box(Modifier.width(16.dp).fillMaxHeight()) {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .width(2.dp)
+                    .width(1.5.dp)
                     .fillMaxHeight()
                     .background(railColor),
             )
@@ -417,33 +466,29 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
                 Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = 6.dp)
-                    .size(if (ongoing) 10.dp else 8.dp)
+                    .size(if (ongoing) 10.dp else 7.dp)
                     .clip(CircleShape)
                     .background(dotColor),
             )
         }
         Spacer(Modifier.width(8.dp))
-        // 右：内容
         Column(
-            modifier = Modifier.weight(1f).padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.weight(1f).padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = entryTitle(entry),
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (entry.kind == TimelineKind.GAP) FontWeight.Normal else FontWeight.Medium,
+                    fontWeight = if (entry.kind == TimelineKind.GAP) FontWeight.Normal else FontWeight.SemiBold,
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (ongoing) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "进行中",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    StatusPill(text = "进行中")
                 }
             }
             entrySubtitle(entry)?.let {

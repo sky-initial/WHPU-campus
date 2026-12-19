@@ -2,55 +2,97 @@ package com.zzupocket.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 
 /**
- * 全应用统一的「玻璃卡」容器 —— 今天页/更多页/电费/校园卡等所有功能块的底座。
- *
- * 配方沿袭悬浮胶囊 dock（那里是 "重一档"），但 fill 在 0.33.0-rc2 修成**近实底**：
- * rc1 曾用 surface@0.6 直叠在页底上——半透明叠同色底 = 卡面色与页面底一致，
- * 存在感只剩灰描边+影环，读作"凹陷的暗框"；而更多页因为内部 ListItem 自带
- * 不透明 surface 底，天然是"实底白卡+描边"，恰好成为用户认可的那套观感。
- * 所以现在把 fill 提到近实（@0.92），所有页面一张脸；"真透"留给将来的透明方案。
- *
- *  · 0.5dp outlineVariant 细描边 —— 轻浮片的边界，替代实底色块的对撞；
- *  · 2dp 自绘窄软影 —— 比 dock 的 6dp 更轻（卡片多而密，影子重了会成片灰晕）。
+ * 全应用统一的现代高质感卡片容器（融合版双态调优）：
+ * - 浅色模式：纯净白/微调色 `surfaceContainerLowest` + 0.5dp 柔和细边，依靠画布色阶拉开层次；
+ * - 深色模式：深邃石墨 `surfaceContainer` + 0.5dp 顶部微光渐变细边，利落克制；
+ * - 去掉列表内昂贵的硬件阴影（`shadowElevation = 0.dp`），保障 120Hz 滚动丝滑跟手。
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(20.dp),
+    containerColor: Color = defaultCardColor(),
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(
-            0.5.dp,
-            Brush.verticalGradient(
+    val border = defaultCardBorder()
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = shape,
+            color = containerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = border,
+            modifier = modifier,
+        ) {
+            Box(content = { content() })
+        }
+    } else {
+        Surface(
+            shape = shape,
+            color = containerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = border,
+            modifier = modifier,
+        ) {
+            Box(content = { content() })
+        }
+    }
+}
+
+@Composable
+internal fun defaultCardColor(): Color {
+    val dark = LocalIsDarkTheme.current
+    return if (dark) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+}
+
+@Composable
+internal fun defaultCardBorder(highlighted: Boolean = false): BorderStroke {
+    val dark = LocalIsDarkTheme.current
+    val scheme = MaterialTheme.colorScheme
+    if (highlighted) {
+        return BorderStroke(
+            width = 1.dp,
+            color = scheme.primary.copy(alpha = if (dark) 0.65f else 0.5f),
+        )
+    }
+    return if (dark) {
+        BorderStroke(
+            width = 0.6.dp,
+            brush = Brush.verticalGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.16f),
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    Color.White.copy(alpha = 0.13f),
+                    scheme.outlineVariant.copy(alpha = 0.55f),
+                    scheme.outlineVariant.copy(alpha = 0.35f),
                 ),
             ),
-        ),
-        modifier = modifier.shadow(
-            elevation = 2.dp,
-            shape = RoundedCornerShape(16.dp),
-            clip = false,
-        ),
-    ) {
-        Box(content = { content() })
+        )
+    } else {
+        BorderStroke(
+            width = 0.6.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.55f),
+        )
     }
 }

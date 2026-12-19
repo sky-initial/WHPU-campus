@@ -1,21 +1,81 @@
 package com.zzupocket.app.ui.campus
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zzupocket.app.core.AppGraph
-import com.zzupocket.app.data.whpu.*
+import com.zzupocket.app.data.whpu.DEFAULT_ELECTRICITY_GROUPS
+import com.zzupocket.app.data.whpu.WHPU_GENERAL_ELECTRICITY
+import com.zzupocket.app.data.whpu.WhpuCardException
+import com.zzupocket.app.data.whpu.WhpuCardOwner
+import com.zzupocket.app.data.whpu.WhpuCardSession
+import com.zzupocket.app.data.whpu.WhpuElectricityDirectorySnapshot
+import com.zzupocket.app.data.whpu.WhpuElectricityException
+import com.zzupocket.app.data.whpu.WhpuElectricityFeeItem
+import com.zzupocket.app.data.whpu.WhpuElectricityOption
+import com.zzupocket.app.data.whpu.WhpuElectricityProvider
+import com.zzupocket.app.data.whpu.WhpuElectricityRepository
+import com.zzupocket.app.data.whpu.WhpuElectricityRoom
+import com.zzupocket.app.data.whpu.WhpuElectricityStep
+import com.zzupocket.app.data.whpu.cardDateTime
+import com.zzupocket.app.ui.components.AppTopBar
+import com.zzupocket.app.ui.components.EmptyStateCard
+import com.zzupocket.app.ui.components.InlineMessageBanner
+import com.zzupocket.app.ui.components.SectionHeader
+import com.zzupocket.app.ui.components.StatusPill
+import com.zzupocket.app.ui.components.TintedIconBadge
+import com.zzupocket.app.ui.components.defaultCardBorder
+import com.zzupocket.app.ui.components.defaultCardColor
+import com.zzupocket.app.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
@@ -86,7 +146,8 @@ class WhpuElectricityViewModel(
 
     fun startSelection(feeItemId: String = WHPU_GENERAL_ELECTRICITY, discoveredName: String? = null) {
         selectedGroupName = discoveredName
-        pickerOpen = true; picker = null
+        pickerOpen = true
+        picker = null
         loadDirectory(feeItemId, emptyList(), null)
     }
 
@@ -119,7 +180,8 @@ class WhpuElectricityViewModel(
     fun refresh(room: WhpuElectricityRoom) = request { revision ->
         repository.refresh(room) { revision == generation }
         if (revision == generation) {
-            pickerOpen = false; picker = null
+            pickerOpen = false
+            picker = null
             message = "已保存电费查询结果"
             refreshWidgets()
         }
@@ -137,134 +199,311 @@ class WhpuElectricityViewModel(
     }
 
     fun closePicker() {
-        generation++; job?.cancel(); job = null
-        busy = false; pickerOpen = false; picker = null
+        generation++
+        job?.cancel()
+        job = null
+        busy = false
+        pickerOpen = false
+        picker = null
     }
 
     private fun request(block: suspend (Long) -> Unit) {
         job?.cancel()
         val revision = ++generation
-        busy = true; message = null; needsLogin = false
+        busy = true
+        message = null
+        needsLogin = false
         job = viewModelScope.launch {
-            try { block(revision)
-            } catch (e: CancellationException) { throw e
+            try {
+                block(revision)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: WhpuElectricityException) {
                 if (revision == generation) {
                     message = e.message
                     needsLogin = e is WhpuElectricityException.SessionExpired || e is WhpuElectricityException.SessionChanged
                 }
             } catch (_: WhpuCardException.SessionChanged) {
-                if (revision == generation) { message = "登录状态已变化，请重新登录"; needsLogin = true }
+                if (revision == generation) {
+                    message = "登录状态已变化，请重新登录"
+                    needsLogin = true
+                }
             } catch (_: Exception) {
                 if (revision == generation) message = "电费查询未完成，已有缓存保留。"
-            } finally { if (revision == generation) busy = false }
+            } finally {
+                if (revision == generation) busy = false
+            }
         }
     }
 
     private suspend fun refreshWidgets() {
-        try { onCacheChanged()
-        } catch (e: CancellationException) { throw e
-        } catch (_: Exception) { message = "电费缓存已更新，桌面组件稍后更新。" }
+        try {
+            onCacheChanged()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            message = "电费缓存已更新，桌面组件稍后更新。"
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun WhpuElectricityScreen(onBack: () -> Unit, onLogin: () -> Unit, model: WhpuElectricityViewModel = viewModel()) {
+fun WhpuElectricityScreen(
+    onBack: () -> Unit,
+    onLogin: () -> Unit,
+    model: WhpuElectricityViewModel = viewModel(),
+) {
     val cache by model.cache.collectAsStateWithLifecycle()
     var groups by rememberSaveable { mutableStateOf(false) }
     var clearOwner by remember { mutableStateOf<WhpuCardOwner?>(null) }
     val openSchool = { model.closePicker(); onLogin() }
-    Scaffold(topBar = { TopAppBar(title = { Text("宿舍电费") }, navigationIcon = {
-        TextButton(onClick = onBack) { Text("返回") }
-    }) }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { cache?.selectedRoom?.let(model::refresh) }, enabled = !model.busy && cache?.selected != null) {
-                        Text(if (model.busy) "正在查询…" else "刷新所选房间")
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            AppTopBar(
+                title = "宿舍电费",
+                onBack = onBack,
+                centered = true,
+                actions = {
+                    if (model.busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 14.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
                     }
-                    OutlinedButton(onClick = { groups = true; model.loadGroups() }, enabled = !model.busy) { Text("选择房间") }
-                    TextButton(onClick = openSchool, enabled = !model.busy) { Text("学校登录 / 官方网页") }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            item(key = "controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { cache?.selectedRoom?.let(model::refresh) },
+                            enabled = !model.busy && cache?.selected != null,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (model.busy) "正在查询…" else "刷新所选房间")
+                        }
+                        FilledTonalButton(
+                            onClick = { groups = true; model.loadGroups() },
+                            enabled = !model.busy,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("选择房间")
+                        }
+                        OutlinedButton(
+                            onClick = openSchool,
+                            enabled = !model.busy,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("学校登录 / 官方网页")
+                        }
+                    }
+
+                    model.message?.let { msg ->
+                        InlineMessageBanner(
+                            text = msg,
+                            isError = model.needsLogin || msg.contains("不可用") || msg.contains("未完成") || msg.contains("失效"),
+                        )
+                    }
+
+                    Text(
+                        text = "显示人民币余额；照明与空调分别选择。缴费请进入官方网页。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                model.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Text("显示人民币余额；照明与空调分别选择。缴费请进入官方网页。",
-                    style = MaterialTheme.typography.bodySmall)
             }
+
             val current = cache
-            if (current == null || current.readings.isEmpty()) item {
-                Text("尚未保存电费查询结果", style = MaterialTheme.typography.titleMedium)
-                Text("先在学校网页登录并返回，再选择自己的房间查询。")
+            if (current == null || current.readings.isEmpty()) {
+                item(key = "empty") {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Bolt,
+                        title = "尚未保存电费查询结果",
+                        description = "先在学校网页登录并返回，再选择自己的房间查询。",
+                    )
+                }
             } else {
-                items(current.readings) { reading ->
-                    OutlinedCard(onClick = { model.select(reading.room) }, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (current.selectedRoom == reading.room) Text("当前选择", color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.labelLarge)
-                            Text(reading.room.label, style = MaterialTheme.typography.titleMedium)
-                            Text(reading.value.title, style = MaterialTheme.typography.labelLarge)
-                            Text(reading.value.formatted, style = MaterialTheme.typography.headlineMedium)
-                            if (reading.value.unitNote.isNotEmpty()) Text(reading.value.unitNote,
-                                style = MaterialTheme.typography.bodySmall)
-                            Text("本地缓存 · 更新于 ${cardDateTime(reading.fetchedAt)}", style = MaterialTheme.typography.bodySmall)
+                item(key = "rooms_header") {
+                    SectionHeader("已保存房间 · 点击切换首页与小组件显示")
+                }
+                items(
+                    items = current.readings,
+                    key = { "${it.room.feeItemId}:${it.room.steps.joinToString("/") { s -> s.option.value }}" },
+                ) { reading ->
+                    val selected = current.selectedRoom == reading.room
+                    val isLow = reading.value.number.toDoubleOrNull()?.let { it < 15.0 } == true
+                    Surface(
+                        onClick = { model.select(reading.room) },
+                        enabled = !model.busy,
+                        shape = RoundedCornerShape(20.dp),
+                        color = defaultCardColor(),
+                        border = defaultCardBorder(highlighted = selected),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TintedIconBadge(
+                                    icon = Icons.Rounded.Bolt,
+                                    tint = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    size = 34.dp,
+                                    iconSize = 18.dp,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = reading.room.label,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = reading.value.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (selected) {
+                                    StatusPill(text = "当前选择")
+                                }
+                            }
+                            Text(
+                                text = reading.value.formatted,
+                                style = MaterialTheme.typography.displaySmall.tabular(),
+                                fontWeight = FontWeight.Bold,
+                                color = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (reading.value.unitNote.isNotEmpty()) {
+                                Text(
+                                    text = reading.value.unitNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = "本地缓存 · 更新于 ${cardDateTime(reading.fetchedAt)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
-                item { TextButton(onClick = { clearOwner = current.owner }, enabled = !model.busy) { Text("清除本地电费缓存") } }
+                item(key = "clear_btn") {
+                    TextButton(
+                        onClick = { clearOwner = current.owner },
+                        enabled = !model.busy,
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("清除本地电费缓存")
+                    }
+                }
             }
         }
     }
-    if (groups) AlertDialog(
-        onDismissRequest = { groups = false },
-        title = { Text("查询分组") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (model.groupsLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                model.groupsMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                ElectricityGroupOptions(
-                    items = model.availableGroups,
-                    onSelectItem = { item ->
-                        groups = false
-                        model.startSelection(item.feeItemId, if (item.dynamic) item.name else null)
-                    },
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = model::loadGroups, enabled = !model.groupsLoading) { Text("刷新分组") }
-        },
-        confirmButton = { TextButton(onClick = { groups = false }) { Text("关闭") } },
-    )
+
+    if (groups) {
+        AlertDialog(
+            onDismissRequest = { groups = false },
+            title = { Text("查询分组") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (model.groupsLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.groupsMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    ElectricityGroupOptions(
+                        items = model.availableGroups,
+                        onSelectItem = { item ->
+                            groups = false
+                            model.startSelection(item.feeItemId, if (item.dynamic) item.name else null)
+                        },
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = model::loadGroups, enabled = !model.groupsLoading) { Text("刷新分组") }
+            },
+            confirmButton = { TextButton(onClick = { groups = false }) { Text("关闭") } },
+        )
+    }
 
     if (model.pickerOpen) {
         val current = model.picker
         val field = current?.directory?.levels?.getOrNull(current.steps.size)
-        AlertDialog(onDismissRequest = model::closePicker, title = { Text(field?.let { "选择${it.name}" } ?: "选择房间") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (current != null && current.steps.isNotEmpty()) Text(current.steps.joinToString(" · ") { it.option.name },
-                    style = MaterialTheme.typography.bodySmall)
-                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                model.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (model.needsLogin) TextButton(onClick = openSchool) { Text("前往学校登录") }
-                if (current != null && current.directory.options.isEmpty()) Text("学校暂未返回可选项，可返回上一层或使用官方网页。")
-                LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    items(current?.directory?.options.orEmpty()) { option ->
-                        TextButton(onClick = { model.choose(option) }, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {
-                            Text(option.name, modifier = Modifier.fillMaxWidth())
+        AlertDialog(
+            onDismissRequest = model::closePicker,
+            title = { Text(field?.let { "选择${it.name}" } ?: "选择房间") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (current != null && current.steps.isNotEmpty()) {
+                        Text(
+                            text = current.steps.joinToString(" · ") { it.option.name },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (model.needsLogin) TextButton(onClick = openSchool) { Text("前往学校登录") }
+                    if (current != null && current.directory.options.isEmpty()) {
+                        Text("学校暂未返回可选项，可返回上一层或使用官方网页。")
+                    }
+                    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(current?.directory?.options.orEmpty()) { option ->
+                            TextButton(
+                                onClick = { model.choose(option) },
+                                enabled = !model.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(option.name, modifier = Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }
-            } }, confirmButton = { TextButton(onClick = model::closePicker) { Text("关闭") } },
+            },
+            confirmButton = { TextButton(onClick = model::closePicker) { Text("关闭") } },
             dismissButton = {
-                if (current?.steps?.isNotEmpty() == true) TextButton(onClick = model::previousLevel, enabled = !model.busy) { Text("上一层") }
-            })
+                if (current?.steps?.isNotEmpty() == true) {
+                    TextButton(onClick = model::previousLevel, enabled = !model.busy) { Text("上一层") }
+                }
+            },
+        )
     }
+
     clearOwner?.let { owner ->
-        AlertDialog(onDismissRequest = { clearOwner = null }, title = { Text("清除本地电费缓存？") },
+        AlertDialog(
+            onDismissRequest = { clearOwner = null },
+            title = { Text("清除本地电费缓存？") },
             text = { Text("删除该账号在本机保存的电费查询结果与房间选择，不影响校园卡、课表或学校账户中的绑定。") },
             confirmButton = { TextButton(onClick = { clearOwner = null; model.clear(owner) }) { Text("清除") } },
-            dismissButton = { TextButton(onClick = { clearOwner = null }) { Text("取消") } })
+            dismissButton = { TextButton(onClick = { clearOwner = null }) { Text("取消") } },
+        )
     }
 }
 
@@ -283,7 +522,11 @@ internal fun ElectricityGroupOptions(
 ) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { item ->
-            Button(onClick = { onSelectItem(item) }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { onSelectItem(item) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text(item.name)
             }
         }

@@ -2,29 +2,92 @@ package com.zzupocket.app.ui.grades
 
 import android.webkit.CookieManager
 import android.webkit.WebSettings
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzupocket.app.core.AppGraph
-import com.zzupocket.app.data.whpu.*
+import com.zzupocket.app.data.whpu.GradeFilter
+import com.zzupocket.app.data.whpu.GradeGpaSummary
+import com.zzupocket.app.data.whpu.WhpuAcademicException
+import com.zzupocket.app.data.whpu.WhpuAccountId
+import com.zzupocket.app.data.whpu.WhpuCalendar
+import com.zzupocket.app.data.whpu.WhpuGrade
+import com.zzupocket.app.data.whpu.WhpuGradeGpaCalculator
+import com.zzupocket.app.data.whpu.WhpuQuery
+import com.zzupocket.app.data.whpu.WhpuWebPolicy
+import com.zzupocket.app.ui.components.AppTopBar
+import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.GlassCard
+import com.zzupocket.app.ui.components.InlineMessageBanner
+import com.zzupocket.app.ui.components.SectionHeader
 import com.zzupocket.app.ui.components.WhpuTermSelector
 import com.zzupocket.app.ui.components.whpuQueryTermViewModel
 import com.zzupocket.app.ui.login.WhpuAccountChangeDialog
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.tabular
 import com.zzupocket.app.ui.widget.Widgets
-import java.time.Instant
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -65,7 +128,8 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     fun refresh(replace: Boolean = false, legacyAccount: WhpuAccountId? = null) {
         val selected = term
         AppGraph.whpuSessionManager.acceptBrowserSession(
-            CookieManager.getInstance().getCookie(WhpuWebPolicy.SCHEDULE), WebSettings.getDefaultUserAgent(context),
+            CookieManager.getInstance().getCookie(WhpuWebPolicy.SCHEDULE),
+            WebSettings.getDefaultUserAgent(context),
             CookieManager.getInstance().getCookie(WhpuWebPolicy.GRADES),
             CookieManager.getInstance().getCookie(WhpuWebPolicy.EXAMS),
         )
@@ -93,17 +157,24 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                     is WhpuAcademicException.Parse, is IllegalArgumentException -> "成绩响应不完整或格式暂不支持，请稍后重试。"
                     else -> "成绩保存失败，请重试。"
                 } + " 原缓存保留。"
-            } finally { busy = false }
+            } finally {
+                busy = false
+            }
         }
     }
+
     DisposableEffect(Unit) { onDispose { job?.cancel() } }
     LaunchedEffect(term) { message = null }
 
     accountChange?.let { change ->
-        WhpuAccountChangeDialog(change.legacyCache, onConfirm = { accountChange = null; refresh(true) },
-            onDismiss = { accountChange = null; message = "已保留原数据。" }, onBindLegacy = change.account?.let { account ->
+        WhpuAccountChangeDialog(
+            change.legacyCache,
+            onConfirm = { accountChange = null; refresh(true) },
+            onDismiss = { accountChange = null; message = "已保留原数据。" },
+            onBindLegacy = change.account?.let { account ->
                 { accountChange = null; refresh(legacyAccount = account) }
-            })
+            },
+        )
     }
 
     if (showExportDialog) {
@@ -116,43 +187,41 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
         )
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("成绩查询") },
-            navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
-            actions = {
-                TextButton(
-                    enabled = !busy && allCached.isNotEmpty(),
-                    onClick = { showExportDialog = true },
-                ) { Text("导出总汇") }
-            },
-        )
-    }) { padding ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            AppTopBar(
+                title = "成绩查询",
+                onBack = onBack,
+                centered = true,
+                actions = {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    IconButton(
+                        enabled = !busy && allCached.isNotEmpty(),
+                        onClick = { showExportDialog = true },
+                    ) {
+                        Icon(Icons.Rounded.IosShare, contentDescription = "导出总汇")
+                    }
+                },
+            )
+        },
+    ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                WhpuTermSelector(term, enabled = !busy && selection.enabled, onSelect = termViewModel::select)
-                selection.error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                    if (!selection.loaded) TextButton(onClick = termViewModel::load) { Text("重试") }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { refresh() }, enabled = !busy && selection.enabled) {
-                        Text(if (busy) "刷新中…" else "刷新成绩")
-                    }
-                    TextButton(onClick = onLogin, enabled = !busy && selection.enabled) { Text("学校登录 / 换账号") }
-                    if (job?.isActive == true) TextButton(onClick = {
-                        job?.cancel(); message = "已取消刷新，原缓存保留。"
-                    }) { Text("取消刷新") }
-                }
-                message?.let { Text(it, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium) }
-            }
-
             if (selection.loaded && allCached.isNotEmpty()) {
-                item {
+                item(key = "gpa_summary") {
                     GpaSummaryCard(
                         summary = gpaSummary,
                         allTermsSelected = effectiveAllTerms,
@@ -166,55 +235,217 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                 }
             }
 
-            item {
-                if (!selection.loaded) {
-                    Text("正在恢复学期选择…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else if (snapshot == null) {
-                    Text("本学期尚无成绩缓存。登录学校后点击刷新。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    val countText = if (gradeFilter == GradeFilter.ALL) {
-                        "学校成绩 · 本地缓存 · ${snapshot.grades.size} 条"
-                    } else {
-                        "学校成绩 · ${gradeFilter.label} · ${visibleGrades.size}/${snapshot.grades.size} 条"
-                    }
-                    Text(countText, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "更新于 ${dateFormat.format(Instant.ofEpochMilli(snapshot.fetchedAt))}（北京时间）",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (snapshot.grades.isEmpty()) {
-                        Text("学校本次查询返回本学期暂无成绩。", modifier = Modifier.padding(top = 12.dp))
-                    } else if (visibleGrades.isEmpty()) {
-                        Text("当前筛选口径下暂无课程，可切换上方筛选查看全部。", modifier = Modifier.padding(top = 12.dp))
+            item(key = "term_controls") {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        WhpuTermSelector(term, enabled = !busy && selection.enabled, onSelect = termViewModel::select)
+                        selection.error?.let {
+                            InlineMessageBanner(text = it, isError = true)
+                            if (!selection.loaded) TextButton(onClick = termViewModel::load) { Text("重试") }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { refresh() },
+                                enabled = !busy && selection.enabled,
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (busy) "刷新中…" else "刷新成绩")
+                            }
+                            OutlinedButton(
+                                onClick = onLogin,
+                                enabled = !busy && selection.enabled,
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("学校登录 / 换账号")
+                            }
+                            if (job?.isActive == true) {
+                                TextButton(onClick = {
+                                    job?.cancel()
+                                    message = "已取消刷新，原缓存保留。"
+                                }) { Text("取消刷新") }
+                            }
+                        }
+                        message?.let { msg ->
+                            InlineMessageBanner(
+                                text = msg,
+                                isError = msg.contains("失败") || msg.contains("过期") || msg.contains("不可用") || msg.contains("拒绝"),
+                            )
+                        }
                     }
                 }
             }
 
-            items(visibleGrades) { grade ->
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(grade.courseName, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            grade.grade ?: "未公布",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text("学分：${grade.credits ?: "—"}    成绩性质：${grade.examType ?: "未提供"}")
-                        Text("绩点：${grade.gradePoint ?: "—"}    学分绩点：${grade.creditGradePoint ?: "—"}")
-                        grade.courseNature?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        grade.courseCode?.let { Text("课程代码：$it", style = MaterialTheme.typography.bodySmall) }
-                        grade.assessment?.let { Text("考核方式：$it", style = MaterialTheme.typography.bodySmall) }
-                        grade.remark?.let { Text("成绩备注：$it") }
-                        grade.voided?.takeIf { it != "否" }?.let { Text("成绩作废：$it") }
+            item(key = "list_status") {
+                if (!selection.loaded) {
+                    Text("正在恢复学期选择…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (snapshot == null) {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Assessment,
+                        title = "本学期尚无成绩缓存",
+                        description = "登录学校后点击「刷新成绩」，支持离线查看与 GPA 自动统计。",
+                    )
+                } else {
+                    val countText = if (gradeFilter == GradeFilter.ALL) {
+                        "本学期成绩 · ${snapshot.grades.size} 门"
+                    } else {
+                        "本学期成绩 · ${gradeFilter.label} · ${visibleGrades.size}/${snapshot.grades.size} 门"
                     }
+                    SectionHeader(
+                        title = countText,
+                        trailing = {
+                            Text(
+                                text = dateFormat.format(Instant.ofEpochMilli(snapshot.fetchedAt)),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                    if (snapshot.grades.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Assessment,
+                            title = "本学期暂无成绩",
+                            description = "学校本次查询返回本学期还没有已公布的课程成绩。",
+                        )
+                    } else if (visibleGrades.isEmpty()) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Assessment,
+                            title = "该筛选口径下暂无课程",
+                            description = "可切换上方筛选标签查看全部课程。",
+                        )
+                    }
+                }
+            }
+
+            itemsIndexed(
+                items = visibleGrades,
+                key = { idx, g -> "${g.courseCode ?: g.courseName}:$idx" },
+            ) { _, grade ->
+                GradeCourseCard(grade = grade)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeCourseCard(grade: WhpuGrade) {
+    val dark = LocalIsDarkTheme.current
+    val scoreText = grade.grade ?: "未公布"
+    val numericScore = remember(scoreText) { scoreText.toDoubleOrNull() }
+    val failed = remember(numericScore, scoreText) {
+        (numericScore != null && numericScore < 60.0) || scoreText.contains("不及格") || scoreText.contains("不通过")
+    }
+    val excellent = remember(numericScore, scoreText) {
+        (numericScore != null && numericScore >= 90.0) || scoreText.contains("优")
+    }
+    val badgeBg = when {
+        failed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = if (dark) 0.55f else 0.85f)
+        excellent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.55f else 0.85f)
+        else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (dark) 0.45f else 0.7f)
+    }
+    val badgeFg = when {
+        failed -> MaterialTheme.colorScheme.onErrorContainer
+        excellent -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = grade.courseName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val primaryMeta = buildList {
+                    grade.credits?.let { add("${it} 学分") }
+                    grade.courseNature?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    grade.examType?.takeIf { it.isNotBlank() && it != "正常考试" }?.let { add(it) }
+                }.joinToString(" · ")
+                if (primaryMeta.isNotEmpty()) {
+                    Text(
+                        text = primaryMeta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val extraMeta = buildList {
+                    grade.creditGradePoint?.let { add("学分绩点 $it") }
+                    grade.assessment?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    grade.courseCode?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }.joinToString(" · ")
+                if (extraMeta.isNotEmpty()) {
+                    Text(
+                        text = extraMeta,
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                }
+                grade.remark?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = "备注：$it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                grade.voided?.takeIf { it != "否" }?.let {
+                    Text(
+                        text = "成绩作废：$it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = badgeBg,
+                    contentColor = badgeFg,
+                ) {
+                    Text(
+                        text = scoreText,
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                grade.gradePoint?.let { gp ->
+                    Text(
+                        text = "绩点 $gp",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GpaSummaryCard(
     summary: GradeGpaSummary,
@@ -226,10 +457,18 @@ private fun GpaSummaryCard(
     onSelectFilter: (GradeFilter) -> Unit,
     onOpenExport: () -> Unit,
 ) {
-    GlassCard(Modifier.fillMaxWidth()) {
+    val dark = LocalIsDarkTheme.current
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = if (dark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+        },
+    ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -240,7 +479,7 @@ private fun GpaSummaryCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenExport) { Text("导出") }
+                TextButton(onClick = onOpenExport) { Text("导出总汇") }
             }
 
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -258,7 +497,9 @@ private fun GpaSummaryCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 GpaMetricItem(
@@ -282,7 +523,32 @@ private fun GpaSummaryCard(
                 )
             }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 简洁进度分布条（展示通过率 / GPA 占比）
+            val gpaRatio = ((summary.gpa ?: 0.0) / 5.0).toFloat().coerceIn(0f, 1f)
+            if (summary.countedCourseCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(gpaRatio.coerceAtLeast(0.06f))
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 GradeFilter.entries.forEach { item ->
                     FilterChip(
                         selected = filter == item,
@@ -308,8 +574,11 @@ private fun GpaSummaryCard(
             }
 
             if (allTermsSelected && summary.terms.size > 1) {
-                HorizontalDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "各学期绩点明细",
                         style = MaterialTheme.typography.labelMedium,
@@ -329,7 +598,7 @@ private fun GpaSummaryCard(
                                 text = "GPA ${WhpuGradeGpaCalculator.formatGpa(term.gpa, 2)} · " +
                                     "加权 ${WhpuGradeGpaCalculator.formatScore(term.weightedAverageScore)} · " +
                                     "${WhpuGradeGpaCalculator.formatCredits(term.totalCredits)}学分",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -338,9 +607,9 @@ private fun GpaSummaryCard(
             }
 
             Text(
-                text = "优先采用教务下发学分绩点（Σ学分×绩点 ÷ Σ学分）计算，统计结果仅供参考。切换到其他学期刷新一次即可纳入「全部已缓存」总汇。",
+                text = "优先采用教务下发学分绩点（Σ学分×绩点 ÷ Σ学分）计算，统计结果仅供参考。",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
             )
         }
     }
@@ -357,18 +626,22 @@ private fun GpaMetricItem(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.headlineSmall,
+            style = if (highlight) MaterialTheme.typography.displaySmall.tabular() else MaterialTheme.typography.headlineMedium.tabular(),
             fontWeight = FontWeight.Bold,
             color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
         )
-        Text(text = label, style = MaterialTheme.typography.labelSmall)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
         Text(
             text = sub,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.tabular(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
