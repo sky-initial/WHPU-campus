@@ -1,11 +1,11 @@
 {
-  "version": "1.0.4",
-  "notes": "• 检查更新实时性修复：优先通过国内实时反代（gh-proxy / hk.gh-proxy / ghfast）与 GitHub API 获取最新版本，jsDelivr 退居兜底，解决刚发版后因 CDN 长缓存导致仍提示旧版本的问题。\n• 弹窗直接查看更新内容：无论「发现新版本」还是「当前已是最新」，检查更新界面均直接展示可滚动的格式化更新日志卡片。\n• 打开即刷新与防倒退：打开检查更新弹窗自动刷新最新清单，并保护已获取的更高版本不被落后节点覆盖。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.4",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.4/WHPU-Pocket-1.0.4.apk",
-  "apkName": "WHPU-Pocket-1.0.4.apk",
-  "apkSizeBytes": 6453320,
-  "apkSha256": "2F0B1E9B396D4CA4EBAE19A7FC6527866BED0827389AEC26043A4BAEA48C711D",
+  "version": "1.1.0",
+  "notes": "• 三套可实时切换视觉风格：内置「硬件原子（默认）」「流体光感」「瑞士极简」三套美学方案，外观设置支持实时预览切换，并完整兼容 Material You 动态取色。\n• 全新导航与校园仪表台：底部升级为支持横滑切 Tab 与弹簧药丸的 4 Tab（此刻 / 课表 / 校园 / 专注 + 顶栏独立设置）；「校园」重构为实体感校园卡、电费指针表盘、GPA 标尺与考试翻页倒计时活数据模块。\n• 课表页全面重构：极简顶栏 + 堆叠节次起止时间、默认展示「课名 + 老师 + @地点」、右侧悬浮「回到本周」书签，并新增「周网格 / 当日流」一键切换。\n• 番茄钟与统计重构：三风格交互式表盘，空闲态支持沿圆环手指拖拽调时（5 分钟步进 + 轻触觉反馈）与 25m / 45m / 60m 快捷时长预设。\n• 共享元素过渡与细节打磨：接入卡片到详情页的物理弹簧展开动效，统一打磨课表设置、课程总览与上课作息页。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.1.0",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.1.0/WHPU-Pocket-1.1.0.apk",
+  "apkName": "WHPU-Pocket-1.1.0.apk",
+  "apkSizeBytes": 6600776,
+  "apkSha256": "9DCEBBB6323BAAC8B286C9AEF72CBBDBF63BFD4CC9DF2B0348FC05DB877F2A49",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
