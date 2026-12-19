@@ -403,10 +403,11 @@ fun DisplaySettingsScreen(
                 )
                 ChoiceRow(
                     title = "课程格内容",
-                    hint = "老师不放在格子里（格子里放不下，点开课程详情就能看到）",
+                    hint = "默认显示「课名 + 老师 + @地点」，可按需精简",
                     options = listOf(
-                        CourseTextMode.NAME to "课名",
+                        CourseTextMode.NAME to "仅课名",
                         CourseTextMode.NAME_ROOM to "课名+地点",
+                        CourseTextMode.NAME_TEACHER_ROOM to "课名+老师+地点",
                     ),
                     selected = prefs.courseTextMode,
                     onSelect = vm::setTextMode,

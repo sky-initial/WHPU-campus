@@ -19,13 +19,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-/** 课程格里显示哪些内容（老师不在这里显示：点开课程详情能看到，格子太小放不下） */
+/** 课程格里显示哪些内容（默认「课名 + 老师 + @地点」，可在课表设置按需精简） */
 enum class CourseTextMode {
     NAME,
     NAME_ROOM,
-
-    /** 已废弃：早期版本允许在格子里显示老师，现在统一按「课名+地点」处理（读偏好时会自动降级） */
-    @Deprecated("课表格子不再显示老师")
     NAME_TEACHER_ROOM,
 }
 
@@ -76,7 +73,7 @@ data class UiPrefs(
     /** 是否显示周六周日（关掉就是只显示工作日 5 列，列宽更宽、字更大） */
     val showWeekend: Boolean = true,
     val blockBorder: BlockBorder = BlockBorder.DASHED,
-    val courseTextMode: CourseTextMode = CourseTextMode.NAME_ROOM,
+    val courseTextMode: CourseTextMode = CourseTextMode.NAME_TEACHER_ROOM,
     val density: GridDensity = GridDensity.STANDARD,
     /** "正在上的课"描边高亮 —— 借鉴 Sked 的 liveCourseOutline */
     val liveOutlineEnabled: Boolean = true,
@@ -171,8 +168,7 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
                 ?: BlockBorder.DASHED,
             courseTextMode = p[KEY_TEXT_MODE]
                 ?.let { runCatching { CourseTextMode.valueOf(it) }.getOrNull() }
-                ?.takeIf { it != CourseTextMode.NAME_TEACHER_ROOM }   // 老设置自动降级
-                ?: CourseTextMode.NAME_ROOM,
+                ?: CourseTextMode.NAME_TEACHER_ROOM,
             density = p[KEY_DENSITY]?.let { runCatching { GridDensity.valueOf(it) }.getOrNull() }
                 ?: GridDensity.STANDARD,
             liveOutlineEnabled = p[KEY_LIVE_OUTLINE] ?: true,
