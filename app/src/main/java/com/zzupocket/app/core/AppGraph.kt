@@ -173,7 +173,7 @@ object AppGraph {
 
     val focusRepository: FocusRepository by lazy { FocusRepository(db) }
 
-    val whpuCardSession by lazy { com.zzupocket.app.data.whpu.WhpuCardSession() }
+    val whpuCardSession by lazy { com.zzupocket.app.data.whpu.WhpuCardSession(tokenStore.whpuCardSessionStore()) }
     val whpuCardProvider by lazy { com.zzupocket.app.data.whpu.WhpuCardProvider(whpuCardSession) }
     val whpuCardRepository: com.zzupocket.app.data.whpu.WhpuCardRepository by lazy {
         com.zzupocket.app.data.whpu.WhpuCardRepository(db,
