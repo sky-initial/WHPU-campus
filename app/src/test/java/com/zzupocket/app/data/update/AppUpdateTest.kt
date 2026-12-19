@@ -156,4 +156,49 @@ class AppUpdateTest {
         assertEquals(manifest.downloadUrl, directFirst.first().url)
         assertEquals(3, directFirst.size)
     }
+
+    @Test
+    fun `检查更新源优先实时反代而非长缓存CDN`() {
+        assertTrue(AppReleaseClient.REALTIME_MANIFEST_URLS.isNotEmpty())
+        assertTrue(AppReleaseClient.CDN_FALLBACK_MANIFEST_URLS.isNotEmpty())
+        assertTrue(
+            "实时反代应排在 jsDelivr 之前",
+            AppReleaseClient.MANIFEST_URLS.first().contains("raw.githubusercontent.com"),
+        )
+        assertTrue(
+            "jsDelivr 仅作为兜底排在后面",
+            AppReleaseClient.MANIFEST_URLS.last().contains("jsdelivr.net"),
+        )
+        val busted = AppReleaseClient.withCacheBuster("https://gh-proxy.com/https://raw.githubusercontent.com/a/b/main/release/latest.json", 12345L)
+        assertEquals("https://gh-proxy.com/https://raw.githubusercontent.com/a/b/main/release/latest.json?t=12345", busted)
+    }
+
+    @Test
+    fun `版本防倒退策略与更新说明清洗正确`() {
+        val v102 = AppRelease("1.0.2", "旧日志", "https://example.test/102", null)
+        val v103 = AppRelease("1.0.3", "新日志", "https://example.test/103", null)
+        val v103Updated = AppRelease("1.0.3", "补充后的新日志", "https://example.test/103", null)
+
+        assertEquals(v103, AppUpdate.pickPreferredRelease(v102, v103))
+        assertEquals(v103, AppUpdate.pickPreferredRelease(v103, v102))
+        assertEquals(v103Updated, AppUpdate.pickPreferredRelease(v103, v103Updated))
+        assertEquals(v103, AppUpdate.pickPreferredRelease(v103, null))
+
+        val formatted = AppUpdate.formatReleaseNotes(
+            """
+            ## WHPU Pocket v1.0.4
+
+            ### 更新内容
+            - **检查更新实时性**：优先读取实时反代清单
+            - **更新日志直显**：弹窗内可直接查看完整说明
+
+            ### 校验信息（SHA-256）
+            - `WHPU-Pocket-1.0.4.apk`：`ABCDEF`
+            """.trimIndent(),
+        )
+        assertTrue(formatted.contains("• 检查更新实时性：优先读取实时反代清单"))
+        assertTrue(formatted.contains("• 更新日志直显：弹窗内可直接查看完整说明"))
+        assertFalse(formatted.contains("**"))
+        assertFalse(formatted.contains("SHA-256"))
+    }
 }

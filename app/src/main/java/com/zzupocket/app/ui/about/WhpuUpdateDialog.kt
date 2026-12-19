@@ -3,20 +3,26 @@ package com.zzupocket.app.ui.about
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,14 +35,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.zzupocket.app.data.update.AppReleaseClient
 import com.zzupocket.app.data.update.AppUpdate
 import com.zzupocket.app.data.update.AppUpdateInstaller
 import com.zzupocket.app.data.update.UpdateCenter
+import com.zzupocket.app.ui.components.StatusPill
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.tabular
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -49,6 +59,7 @@ fun WhpuUpdateDialog(
     val scope = rememberCoroutineScope()
     val release by UpdateCenter.release.collectAsState(initial = null)
     val phase by UpdateCenter.phase.collectAsState(initial = UpdateCenter.Phase.Idle)
+    val lastCheckFailed by UpdateCenter.lastCheckFailed.collectAsState(initial = false)
     val downloadState by UpdateCenter.downloadState.collectAsState(initial = UpdateCenter.DownloadState.Idle)
     val hasNew = AppUpdate.shouldShowDot(currentVersion, release?.version, muted = null)
 
@@ -64,6 +75,8 @@ fun WhpuUpdateDialog(
             UpdateCenter.DownloadState.Idle -> null
         }
     }
+    val isDownloading = matchingDownload is UpdateCenter.DownloadState.Downloading
+    val isChecking = phase == UpdateCenter.Phase.Checking
 
     fun openUrl(url: String) {
         runCatching {
@@ -92,8 +105,9 @@ fun WhpuUpdateDialog(
         }
     }
 
+    // 打开检查更新弹窗时，若当前未在下载则自动刷新一次最新清单（避免停留在旧的开屏静默缓存）
     LaunchedEffect(Unit) {
-        if (phase == UpdateCenter.Phase.Idle && release == null) {
+        if (!isDownloading && phase != UpdateCenter.Phase.Checking) {
             UpdateCenter.checkExplicit()
         }
     }
@@ -113,46 +127,66 @@ fun WhpuUpdateDialog(
         }
     }
 
-    val isDownloading = matchingDownload is UpdateCenter.DownloadState.Downloading
-
     AlertDialog(
-        onDismissRequest = { if (!isDownloading) onDismiss() else onDismiss() },
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
         title = {
-            Text(
-                when {
-                    isDownloading -> "正在下载更新"
-                    hasNew -> "发现新版本"
-                    phase == UpdateCenter.Phase.Checking -> "正在检查更新"
-                    else -> "检查更新"
-                },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = when {
+                        isDownloading -> "正在下载更新"
+                        hasNew -> "发现新版本"
+                        isChecking && release == null -> "正在检查更新"
+                        else -> "检查更新"
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (isChecking && release != null) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 when {
                     hasNew && release != null -> {
                         val r = release!!
-                        Text(
-                            text = "当前 v$currentVersion → 最新 v${r.version}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        r.apkSizeBytes?.takeIf { it > 0L }?.let { size ->
-                            val verifyHint = if (r.apkSha256 != null) " · 支持国内镜像加速与 SHA-256 校验" else " · 支持国内镜像加速"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StatusPill(text = "v$currentVersion → v${r.version}")
+                            r.apkSizeBytes?.takeIf { it > 0L }?.let { size ->
+                                Text(
+                                    text = AppUpdateInstaller.formatBytes(size),
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (r.apkSha256 != null) {
                             Text(
-                                text = "安装包大小约 ${AppUpdateInstaller.formatBytes(size)}$verifyHint",
+                                text = "支持国内镜像加速与 SHA-256 校验",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(
-                            text = r.notes.takeIf { it.isNotBlank() } ?: "（本次发布未附带更新说明）",
-                            style = MaterialTheme.typography.bodySmall,
+
+                        ReleaseNotesBox(
+                            version = r.version,
+                            notes = r.notes,
                         )
 
                         when (val st = matchingDownload) {
@@ -170,14 +204,14 @@ fun WhpuUpdateDialog(
                                     Text(
                                         text = "${routePrefix}已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)} / " +
                                             "${AppUpdateInstaller.formatBytes(st.totalBytes)}（$pct%）",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 } else {
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     Text(
                                         text = "${routePrefix}已下载 ${AppUpdateInstaller.formatBytes(st.downloadedBytes)}…",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -198,7 +232,7 @@ fun WhpuUpdateDialog(
                                     color = MaterialTheme.colorScheme.error,
                                 )
                                 Text(
-                                    text = "如直连下载多次失败，可点击「发布页」通过浏览器获取安装包。",
+                                    text = "如多次下载失败，可点击「发布页」通过浏览器获取安装包。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -208,33 +242,57 @@ fun WhpuUpdateDialog(
                         }
                     }
 
-                    phase == UpdateCenter.Phase.Checking -> {
+                    isChecking && release == null -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("正在向 GitHub Releases 查询最新版本…", style = MaterialTheme.typography.bodyMedium)
+                            Text("正在查询最新版本与更新内容…", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
 
                     release != null -> {
                         val r = release!!
-                        Text("当前已是最新版本：v$currentVersion", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "GitHub 最新正式版：v${r.version}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "当前已是最新版本",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            StatusPill(text = "v$currentVersion")
+                        }
+                        if (lastCheckFailed) {
+                            Text(
+                                text = "本次刷新未能连接网络，下方为上次获取的版本信息。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (AppUpdate.compareVersions(currentVersion, r.version) > 0) {
+                            Text(
+                                text = "远端最新正式版为 v${r.version}（当前本机版本更新）。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        ReleaseNotesBox(
+                            version = r.version,
+                            notes = r.notes,
                         )
-                        TextButton(onClick = { openUrl(r.pageUrl) }) { Text("前往 GitHub 发布页") }
+                        TextButton(onClick = { openUrl(r.pageUrl) }) {
+                            Text("前往 GitHub 查看历史版本")
+                        }
                     }
 
                     else -> {
                         Text(
                             text = if (phase == UpdateCenter.Phase.Done) {
-                                "暂时无法连接到 GitHub（网络波动或连接超时），请稍后重试，或点击下方打开发布页。"
+                                "无法连接到更新服务（网络波动或连接超时），请稍后重试，或点击下方打开发布页。"
                             } else {
-                                "点击「重新检查」向 GitHub Releases 查询最新版本。"
+                                "点击「重新检查」查询最新版本与更新内容。"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -243,7 +301,7 @@ fun WhpuUpdateDialog(
                         }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
             }
         },
         confirmButton = {
@@ -291,9 +349,9 @@ fun WhpuUpdateDialog(
             } else {
                 Button(
                     onClick = { UpdateCenter.checkExplicit() },
-                    enabled = phase != UpdateCenter.Phase.Checking,
+                    enabled = !isChecking,
                 ) {
-                    Text(if (phase == UpdateCenter.Phase.Checking) "检查中…" else "重新检查")
+                    Text(if (isChecking) "检查中…" else "重新检查")
                 }
             }
         },
@@ -312,4 +370,49 @@ fun WhpuUpdateDialog(
             }
         },
     )
+}
+
+@Composable
+private fun ReleaseNotesBox(
+    version: String,
+    notes: String,
+) {
+    val dark = LocalIsDarkTheme.current
+    val formatted = remember(notes) {
+        AppUpdate.formatReleaseNotes(notes).ifBlank { "（本次发布未附带更新说明）" }
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (dark) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            0.6.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (dark) 0.5f else 0.6f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "v$version 更新内容",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = formatted,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }

@@ -20,15 +20,16 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 /**
- * 一次可用的「新版本」信息。字段全部来自 GitHub Releases 的 latest 接口：
+ * 一次可用的「新版本」信息。字段全部来自仓库清单 `release/latest.json` 或 GitHub Releases API：
  *
  *  · [version] —— tag 去掉 v/V 前缀后的主版本（与本地 versionName 同口径比较）；
- *  · [notes]   —— release body，就是发布时写的更新说明；
+ *  · [notes]   —— release body / 清单更新说明；
  *  · [pageUrl] —— release 页（浏览器兜底入口）；
  *  · [downloadUrl] —— assets 里第一个 .apk 的直链；
  *  · [apkName] / [apkSizeBytes] / [apkSha256] —— APK 附件名称、大小与 SHA-256 校验值；
@@ -94,6 +95,61 @@ object AppUpdate {
     }
 
     /**
+     * 版本防倒退选择：当已有更高版本结果时，不被延迟缓存节点的旧结果覆盖；
+     * 同版本时优先采用新拉取到的结果（允许热修复 notes 或镜像列表）。
+     */
+    fun pickPreferredRelease(existing: AppRelease?, incoming: AppRelease?): AppRelease? {
+        if (incoming == null) return existing
+        if (existing == null) return incoming
+        return if (compareVersions(incoming.version, existing.version) >= 0) incoming else existing
+    }
+
+    /**
+     * 将仓库清单或 GitHub Release 的 Markdown 更新说明清洗为清晰可读的中文排版：
+     * - 去掉多余的 `#` 标题前缀、`**` 强调星号、`>` 引用符与反引号；
+     * - 统一列表项前缀为 `• `；
+     * - 过滤纯校验码长段（如 `SHA-256` 64 位哈希），保持弹窗阅读清爽。
+     */
+    fun formatReleaseNotes(raw: String): String {
+        val normalized = raw.replace("\r\n", "\n").trim()
+        if (normalized.isEmpty()) return ""
+        val lines = mutableListOf<String>()
+        var skippingChecksumSection = false
+        for (rawLine in normalized.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) {
+                if (!skippingChecksumSection && lines.isNotEmpty() && lines.last().isNotEmpty()) {
+                    lines += ""
+                }
+                continue
+            }
+            if (trimmed.startsWith("#")) {
+                val heading = trimmed.trimStart('#').trim()
+                skippingChecksumSection = heading.contains("校验") || heading.contains("SHA-256", ignoreCase = true)
+                if (skippingChecksumSection) continue
+                if (heading.isNotEmpty() && !heading.startsWith("WHPU Pocket", ignoreCase = true)) {
+                    if (lines.isNotEmpty() && lines.last().isNotEmpty()) lines += ""
+                    lines += heading
+                }
+                continue
+            }
+            if (skippingChecksumSection) continue
+            val clean = trimmed
+                .removePrefix(">").trim()
+                .replace(Regex("^[-*]\\s+"), "• ")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .trim()
+            if (clean.isNotEmpty()) lines += clean
+        }
+        while (lines.isNotEmpty() && lines.last().isEmpty()) {
+            lines.removeAt(lines.lastIndex)
+        }
+        return lines.joinToString("\n")
+    }
+
+    /**
      * 红点 = 远端有比本地**新**的版本，且不是用户已经点过「不再提醒」的那一个。
      * 屏蔽只认具体版本：之后出了更新的版本，仍然会提醒 —— 所以这里只判不等。
      */
@@ -110,9 +166,10 @@ object AppUpdate {
 }
 
 /**
- * 版本信息多源只读拉取：
- * 1. 优先从国内可达的 jsDelivr CDN / raw 镜像读取仓库根目录 `release/latest.json`（避免校园网共用出口 IP 触发 GitHub API 60次/小时限流）；
- * 2. 若镜像均不可达，自动回退直连 GitHub Releases API。
+ * 版本信息多源只读拉取（实时性优先，CDN 垫底兜底）：
+ * 1. 优先通过国内可达的实时反代读取 `raw.githubusercontent.com` 的 `release/latest.json`（带防缓存参数与 no-cache 头）；
+ * 2. 若反代均不可达，回退直连 GitHub Releases API（实时最新）；
+ * 3. 仅当实时源均失败时，才回退到 jsDelivr CDN（避免其 12~24h 长缓存遮蔽刚发布的新版本）。
  */
 object AppReleaseClient {
 
@@ -121,11 +178,24 @@ object AppReleaseClient {
     const val RELEASES_PAGE_URL =
         "https://github.com/sky-initial/WHPU-campus/releases/latest"
 
-    val MANIFEST_URLS = listOf(
+    private const val RAW_MANIFEST_URL =
+        "https://raw.githubusercontent.com/sky-initial/WHPU-campus/main/release/latest.json"
+
+    /** 实时反代清单源：国内直连且紧跟 main 分支最新提交 */
+    val REALTIME_MANIFEST_URLS = listOf(
+        "https://gh-proxy.com/$RAW_MANIFEST_URL",
+        "https://hk.gh-proxy.com/$RAW_MANIFEST_URL",
+        "https://ghfast.top/$RAW_MANIFEST_URL",
+    )
+
+    /** 长缓存 CDN 兜底源：仅在实时反代与 GitHub API 均不可达时启用 */
+    val CDN_FALLBACK_MANIFEST_URLS = listOf(
         "https://fastly.jsdelivr.net/gh/sky-initial/WHPU-campus@main/release/latest.json",
         "https://cdn.jsdelivr.net/gh/sky-initial/WHPU-campus@main/release/latest.json",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/sky-initial/WHPU-campus/main/release/latest.json",
     )
+
+    /** 完整清单源顺序（供外部/单测校验） */
+    val MANIFEST_URLS: List<String> = REALTIME_MANIFEST_URLS + CDN_FALLBACK_MANIFEST_URLS
 
     val DEFAULT_DOWNLOAD_MIRRORS = listOf(
         "https://gh-proxy.com/",
@@ -155,6 +225,11 @@ object AppReleaseClient {
     internal fun normalizeSha256(raw: String?): String? {
         val clean = raw?.trim().orEmpty()
         return if (sha256Pattern.matches(clean)) clean.uppercase() else null
+    }
+
+    internal fun withCacheBuster(url: String, nowMillis: Long = System.currentTimeMillis()): String {
+        val separator = if ('?' in url) '&' else '?'
+        return "$url${separator}t=$nowMillis"
     }
 
     /** 解析仓库 `release/latest.json` 清单 */
@@ -201,6 +276,9 @@ object AppReleaseClient {
     private fun fetchText(url: String, accept: String): String? = runCatching {
         val request = Request.Builder()
             .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
             .header("Accept", accept)
             .header("User-Agent", "WHPU-Pocket")
             .build()
@@ -211,13 +289,26 @@ object AppReleaseClient {
     }.getOrNull()
 
     suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
-        for (url in MANIFEST_URLS) {
+        val now = System.currentTimeMillis()
+        // 1. 优先实时反代 raw 清单（带时间戳防中间代理缓存）
+        for (url in REALTIME_MANIFEST_URLS) {
+            val body = fetchText(withCacheBuster(url, now), "application/json") ?: continue
+            val parsed = parseManifest(body)
+            if (parsed != null) return@withContext parsed
+        }
+        // 2. 次选 GitHub Releases API（实时最新）
+        val apiBody = fetchText(RELEASES_URL, "application/vnd.github+json")
+        if (apiBody != null) {
+            val parsed = parseRelease(apiBody)
+            if (parsed != null) return@withContext parsed
+        }
+        // 3. 最终兜底：国内 jsDelivr CDN
+        for (url in CDN_FALLBACK_MANIFEST_URLS) {
             val body = fetchText(url, "application/json") ?: continue
             val parsed = parseManifest(body)
             if (parsed != null) return@withContext parsed
         }
-        val apiBody = fetchText(RELEASES_URL, "application/vnd.github+json") ?: return@withContext null
-        parseRelease(apiBody)
+        null
     }
 }
 
@@ -246,6 +337,10 @@ object UpdateCenter {
     private val _phase = MutableStateFlow<Phase>(Phase.Idle)
     val phase: StateFlow<Phase> = _phase
 
+    /** 最近一次手动检查是否失败（用于区分「尚无缓存且网络失败」与「已有缓存但本次刷新失败」） */
+    private val _lastCheckFailed = MutableStateFlow(false)
+    val lastCheckFailed: StateFlow<Boolean> = _lastCheckFailed
+
     /** 应用内 APK 下载状态 */
     sealed interface DownloadState {
         data object Idle : DownloadState
@@ -270,6 +365,7 @@ object UpdateCenter {
     private val _downloadState = MutableStateFlow<DownloadState>(DownloadState.Idle)
     val downloadState: StateFlow<DownloadState> = _downloadState
 
+    private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
     /** 被「不再提醒」的版本号；持久化在 UiPrefsStore，重启后依然生效 */
@@ -278,17 +374,28 @@ object UpdateCenter {
             .map { it.updateMutedVersion }
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 静默检查：只改 [release]，失败保持 null（红点自然不亮） */
+    /** 静默检查：只改 [release]，采用防倒退策略，失败保持原值（红点不误报） */
     fun checkSilently() {
-        scope.launch { _release.value = AppReleaseClient.latest() }
+        scope.launch {
+            val fetched = AppReleaseClient.latest()
+            if (fetched != null) {
+                _release.value = AppUpdate.pickPreferredRelease(_release.value, fetched)
+            }
+        }
     }
 
     /** 手动检查：完整走一遍 Checking → Done，结论状态由 phase + release 表达 */
     fun checkExplicit() {
-        scope.launch {
+        if (_phase.value == Phase.Checking && checkJob?.isActive == true) return
+        checkJob = scope.launch {
             _phase.value = Phase.Checking
+            _lastCheckFailed.value = false
             val result = AppReleaseClient.latest()
-            _release.value = result
+            if (result != null) {
+                _release.value = AppUpdate.pickPreferredRelease(_release.value, result)
+            } else {
+                _lastCheckFailed.value = true
+            }
             _phase.value = Phase.Done
         }
     }
