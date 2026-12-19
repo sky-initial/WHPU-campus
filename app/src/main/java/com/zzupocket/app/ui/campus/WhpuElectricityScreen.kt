@@ -32,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -190,6 +191,28 @@ class WhpuElectricityViewModel(
         }
     }
 
+    fun refreshSingle(room: WhpuElectricityRoom) = request { revision ->
+        repository.refreshAll(listOf(room)) { revision == generation }
+        if (revision == generation) {
+            message = "已刷新 ${room.label}"
+            refreshWidgets()
+        }
+    }
+
+    fun refreshAll(rooms: List<WhpuElectricityRoom>) = request { revision ->
+        if (rooms.isEmpty()) return@request
+        val result = repository.refreshAll(rooms) { revision == generation }
+        if (revision == generation) {
+            message = if (result.failedRooms.isEmpty()) {
+                if (result.totalCount > 1) "已刷新全部 ${result.refreshedCount} 个房间" else "已保存电费查询结果"
+            } else {
+                val failedLabel = result.failedRooms.joinToString("、") { it.label }
+                "已刷新 ${result.refreshedCount}/${result.totalCount} 个房间；${failedLabel} 查询失败，原缓存保留。"
+            }
+            refreshWidgets()
+        }
+    }
+
     fun select(room: WhpuElectricityRoom) = request {
         repository.select(room)
         refreshWidgets()
@@ -290,19 +313,28 @@ fun WhpuElectricityScreen(
             contentPadding = PaddingValues(16.dp),
         ) {
             item(key = "controls") {
+                val savedRooms = cache?.readings.orEmpty().map { it.room }
+                val refreshLabel = when {
+                    model.busy -> "正在查询…"
+                    savedRooms.size > 1 -> "刷新全部房间 (${savedRooms.size})"
+                    else -> "刷新所选房间"
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
-                            onClick = { cache?.selectedRoom?.let(model::refresh) },
-                            enabled = !model.busy && cache?.selected != null,
+                            onClick = {
+                                if (savedRooms.size > 1) model.refreshAll(savedRooms)
+                                else cache?.selectedRoom?.let(model::refresh)
+                            },
+                            enabled = !model.busy && savedRooms.isNotEmpty(),
                             shape = RoundedCornerShape(14.dp),
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (model.busy) "正在查询…" else "刷新所选房间")
+                            Text(refreshLabel)
                         }
                         FilledTonalButton(
                             onClick = { groups = true; model.loadGroups() },
@@ -327,7 +359,7 @@ fun WhpuElectricityScreen(
                     model.message?.let { msg ->
                         InlineMessageBanner(
                             text = msg,
-                            isError = model.needsLogin || msg.contains("不可用") || msg.contains("未完成") || msg.contains("失效"),
+                            isError = model.needsLogin || msg.contains("失败") || msg.contains("不可用") || msg.contains("未完成") || msg.contains("失效"),
                         )
                     }
 
@@ -402,6 +434,18 @@ fun WhpuElectricityScreen(
                                 }
                                 if (selected) {
                                     StatusPill(text = "当前选择")
+                                }
+                                IconButton(
+                                    onClick = { model.refreshSingle(reading.room) },
+                                    enabled = !model.busy,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "单独刷新 ${reading.room.label}",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             Text(

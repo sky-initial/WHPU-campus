@@ -15,8 +15,29 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-/** In-memory only. WebView handoff checks its origin and navigation generation. */
-class WhpuCardSession {
+/**
+ * 校园卡 / 宿舍电费会话令牌持久化接口（只存短期 bearer 令牌与来源，不存密码）。
+ * 实现方须使用设备加密存储（EncryptedSharedPreferences）并排除云备份。
+ */
+interface WhpuCardSessionStore {
+    // Not a data class: generated toString/copy must not expose credentials.
+    class StoredSession(
+        val token: String,
+        val userAgent: String,
+        val origin: String,
+        val observedFeeItems: Map<String, String> = emptyMap(),
+    )
+
+    fun load(): StoredSession?
+    fun save(session: StoredSession)
+    fun saveObservedFeeItems(items: Map<String, String>)
+    fun clear()
+}
+
+/** Supports optional encrypted persistence via [WhpuCardSessionStore]; defaults to in-memory for tests. */
+class WhpuCardSession(
+    private val store: WhpuCardSessionStore? = null,
+) {
     private val mutex = Mutex()
     private var authorization: String? = null
     private var userAgent: String? = null
@@ -24,12 +45,42 @@ class WhpuCardSession {
     private var revision = 0L
     private val observedFeeItems = linkedMapOf<String, String>()
 
+    init {
+        restoreFromStore()
+    }
+
+    private fun restoreFromStore() {
+        val saved = runCatching { store?.load() }.getOrNull() ?: return
+        val token = saved.token.trim()
+        val ua = saved.userAgent
+        val normalizedOrigin = WhpuCardWebHandoff.canonicalOrigin(saved.origin) ?: return
+        if (token.isBlank() || token.any { it.isWhitespace() || it.isISOControl() }) return
+        if (ua.isBlank() || '\r' in ua || '\n' in ua) return
+        authorization = "bearer $token"
+        userAgent = ua
+        origin = normalizedOrigin
+        synchronized(observedFeeItems) {
+            saved.observedFeeItems.forEach { (id, label) ->
+                if (id.toLongOrNull()?.let { it > 0 } == true) {
+                    observedFeeItems[id] = label.trim().ifBlank { "电费分组 #$id" }
+                }
+            }
+        }
+    }
+
+    private fun snapshotObservedFeeItems(): Map<String, String> = synchronized(observedFeeItems) {
+        LinkedHashMap(observedFeeItems)
+    }
+
     fun recordObservedFeeItem(feeItemId: String, name: String) {
         if (feeItemId.toLongOrNull()?.let { it > 0 } != true) return
         val label = name.trim().ifBlank { "电费分组 #$feeItemId" }
-        synchronized(observedFeeItems) {
+        val snapshot = synchronized(observedFeeItems) {
+            if (observedFeeItems[feeItemId] == label) return
             observedFeeItems[feeItemId] = label
+            LinkedHashMap(observedFeeItems)
         }
+        runCatching { store?.saveObservedFeeItems(snapshot) }
     }
 
     fun observedFeeItems(): List<WhpuElectricityFeeItem> = synchronized(observedFeeItems) {
@@ -50,6 +101,47 @@ class WhpuCardSession {
         this.userAgent = userAgent
         this.origin = normalizedOrigin
         revision += 1
+        val persisted = WhpuCardSessionStore.StoredSession(
+            token = token,
+            userAgent = userAgent,
+            origin = normalizedOrigin,
+            observedFeeItems = snapshotObservedFeeItems(),
+        )
+        runCatching { store?.save(persisted) }
+    }
+
+    /**
+     * 仅当令牌、来源或 UA 发生变化时更新会话并递增代次；
+     * 避免网页停留在同一会话时重复触发无意义的代次递增或写盘。
+     */
+    suspend fun acceptIfDifferent(
+        token: String,
+        tokenType: String = "bearer",
+        userAgent: String,
+        origin: String = WhpuCardWebHandoff.DEFAULT_ORIGIN,
+        isCurrent: () -> Boolean = { true },
+    ): Boolean = mutex.withLock {
+        require(token.isNotBlank() && token.none { it.isWhitespace() || it.isISOControl() })
+        require(tokenType.equals("bearer", ignoreCase = true))
+        require(userAgent.isNotBlank() && '\r' !in userAgent && '\n' !in userAgent)
+        val normalizedOrigin = requireNotNull(WhpuCardWebHandoff.canonicalOrigin(origin)) { "Unsupported card origin" }
+        if (!isCurrent()) throw WhpuCardException.SessionChanged()
+        val newAuth = "bearer $token"
+        if (authorization == newAuth && this.userAgent == userAgent && this.origin == normalizedOrigin) {
+            return@withLock false
+        }
+        authorization = newAuth
+        this.userAgent = userAgent
+        this.origin = normalizedOrigin
+        revision += 1
+        val persisted = WhpuCardSessionStore.StoredSession(
+            token = token,
+            userAgent = userAgent,
+            origin = normalizedOrigin,
+            observedFeeItems = snapshotObservedFeeItems(),
+        )
+        runCatching { store?.save(persisted) }
+        true
     }
 
     suspend fun clear() = mutex.withLock {
@@ -58,6 +150,7 @@ class WhpuCardSession {
         origin = WhpuCardWebHandoff.DEFAULT_ORIGIN
         synchronized(observedFeeItems) { observedFeeItems.clear() }
         revision += 1
+        runCatching { store?.clear() }
     }
 
     internal suspend fun currentRevision(): Long = mutex.withLock { revision }
@@ -65,6 +158,7 @@ class WhpuCardSession {
     internal suspend fun clearIfCurrent(expectedRevision: Long) = mutex.withLock {
         if (revision == expectedRevision) {
             authorization = null; userAgent = null; origin = WhpuCardWebHandoff.DEFAULT_ORIGIN; revision += 1
+            runCatching { store?.clear() }
         }
     }
 

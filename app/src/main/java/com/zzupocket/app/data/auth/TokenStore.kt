@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.zzupocket.app.data.whpu.WhpuCardSessionStore
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * 令牌存储。
@@ -70,6 +73,47 @@ class TokenStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_LOGIN, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_LOGIN, value).apply()
 
+    fun whpuCardSessionStore(): WhpuCardSessionStore = object : WhpuCardSessionStore {
+        override fun load(): WhpuCardSessionStore.StoredSession? {
+            val token = prefs.getString(KEY_WHPU_CARD_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+            val ua = prefs.getString(KEY_WHPU_CARD_UA, null)?.takeIf { it.isNotBlank() } ?: return null
+            val origin = prefs.getString(KEY_WHPU_CARD_ORIGIN, null)?.takeIf { it.isNotBlank() } ?: return null
+            val feeItems = prefs.getString(KEY_WHPU_CARD_FEE_ITEMS, null)?.let { raw ->
+                runCatching { Json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            }.orEmpty()
+            return WhpuCardSessionStore.StoredSession(
+                token = token,
+                userAgent = ua,
+                origin = origin,
+                observedFeeItems = feeItems,
+            )
+        }
+
+        override fun save(session: WhpuCardSessionStore.StoredSession) {
+            prefs.edit()
+                .putString(KEY_WHPU_CARD_TOKEN, session.token)
+                .putString(KEY_WHPU_CARD_UA, session.userAgent)
+                .putString(KEY_WHPU_CARD_ORIGIN, session.origin)
+                .putString(KEY_WHPU_CARD_FEE_ITEMS, Json.encodeToString(session.observedFeeItems))
+                .apply()
+        }
+
+        override fun saveObservedFeeItems(items: Map<String, String>) {
+            prefs.edit()
+                .putString(KEY_WHPU_CARD_FEE_ITEMS, Json.encodeToString(items))
+                .apply()
+        }
+
+        override fun clear() {
+            prefs.edit()
+                .remove(KEY_WHPU_CARD_TOKEN)
+                .remove(KEY_WHPU_CARD_UA)
+                .remove(KEY_WHPU_CARD_ORIGIN)
+                .remove(KEY_WHPU_CARD_FEE_ITEMS)
+                .apply()
+        }
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -84,5 +128,9 @@ class TokenStore(context: Context) {
         private const val KEY_GMS_COOKIE = "gms_cookie"
         private const val KEY_GMS_COOKIE_AT = "gms_cookie_at"
         private const val KEY_LAST_LOGIN = "last_login_at"
+        private const val KEY_WHPU_CARD_TOKEN = "whpu_card_token"
+        private const val KEY_WHPU_CARD_UA = "whpu_card_ua"
+        private const val KEY_WHPU_CARD_ORIGIN = "whpu_card_origin"
+        private const val KEY_WHPU_CARD_FEE_ITEMS = "whpu_card_fee_items"
     }
 }

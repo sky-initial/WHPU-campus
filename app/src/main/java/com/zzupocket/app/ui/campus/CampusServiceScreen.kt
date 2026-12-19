@@ -36,6 +36,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zzupocket.app.data.whpu.*
 import com.zzupocket.app.core.AppGraph
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -64,6 +66,45 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
         private set
     var cardSaved by mutableStateOf(false)
         private set
+    var sessionCaptured by mutableStateOf(false)
+        private set
+    private var autoCaptureJob: Job? = null
+    private fun cancelAutoCapture() {
+        autoCaptureJob?.cancel()
+        autoCaptureJob = null
+    }
+    private fun scheduleAutoCapture(generation: Long) {
+        cancelAutoCapture()
+        autoCaptureJob = viewModelScope.launch {
+            for (waitMs in listOf(0L, 600L, 1600L)) {
+                if (waitMs > 0L) delay(waitMs)
+                if (cleared || generation != navigationRevision || !cardReady || cardSyncing) return@launch
+                val credentials = try {
+                    readCardCredentials(generation)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: WhpuCardException) {
+                    continue
+                }
+                if (cleared || generation != navigationRevision) return@launch
+                try {
+                    AppGraph.whpuCardSession.acceptIfDifferent(
+                        token = credentials.token,
+                        tokenType = credentials.type,
+                        userAgent = webView.settings.userAgentString,
+                        origin = credentials.origin,
+                        isCurrent = { !cleared && generation == navigationRevision },
+                    )
+                    sessionCaptured = true
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@launch
+                }
+            }
+        }
+    }
     private fun cancelPendingFix() {
         cancelViewportFix?.invoke()
         cancelViewportFix = null
@@ -117,6 +158,8 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 navigationRevision++
                 cardReady = false
+                sessionCaptured = false
+                cancelAutoCapture()
                 cancelPendingFix()
                 if (!service.allows(url)) {
                     view.stopLoading()
@@ -132,10 +175,15 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
             private fun syncCardReady(view: WebView, fallbackUrl: String? = null) {
                 val activeUrl = view.url ?: fallbackUrl
                 cardReady = error == null && !loading && activeUrl != null && WhpuCardWebHandoff.allows(activeUrl)
-                if (cardReady && activeUrl != null && activeUrl.contains("/charge-app", ignoreCase = true)) {
-                    WhpuCardWebHandoff.extractObservedFeeItemId(activeUrl)?.let { id ->
-                        AppGraph.whpuCardSession.recordObservedFeeItem(id, view.title.orEmpty())
+                if (cardReady && activeUrl != null) {
+                    if (activeUrl.contains("/charge-app", ignoreCase = true)) {
+                        WhpuCardWebHandoff.extractObservedFeeItemId(activeUrl)?.let { id ->
+                            AppGraph.whpuCardSession.recordObservedFeeItem(id, view.title.orEmpty())
+                        }
                     }
+                    scheduleAutoCapture(navigationRevision)
+                } else {
+                    cancelAutoCapture()
                 }
             }
             override fun onPageFinished(view: WebView, url: String) {
@@ -191,6 +239,8 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     private fun beginNavigation() {
         navigationRevision++
         cardReady = false
+        sessionCaptured = false
+        cancelAutoCapture()
         error = null
         pageErrorUrl = null
     }
@@ -202,6 +252,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     fun signInElectricity() = syncCampus(forElectricity = true)
     private fun syncCampus(forElectricity: Boolean) {
         if (cardSyncing || !cardReady) return
+        cancelAutoCapture()
         cardSyncing = true
         cardMessage = null
         val generation = navigationRevision
@@ -262,6 +313,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     }
     override fun onCleared() {
         cleared = true
+        cancelAutoCapture()
         cancelPendingFix()
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
@@ -308,9 +360,14 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 if ((onCardSaved != null || onElectricitySignedIn != null) && model.cardMessage == null) Text(
-                    if (onElectricitySignedIn != null) "登录门户后选择“虚拟校园卡”，再点击上方按钮返回查询余额。"
-                    else "登录门户后选择“虚拟校园卡”，进入后点击同步。",
-                    style = MaterialTheme.typography.bodySmall)
+                    when {
+                        model.sessionCaptured -> "已自动保存校园卡登录态，可直接返回刷新（或继续在此充值）。"
+                        onElectricitySignedIn != null -> "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点上方按钮直接返回。"
+                        else -> "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点上方按钮同步。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (model.sessionCaptured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = {
