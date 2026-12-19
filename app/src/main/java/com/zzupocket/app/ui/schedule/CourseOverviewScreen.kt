@@ -18,13 +18,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import com.zzupocket.app.ui.components.AppTopBar
 import com.zzupocket.app.ui.components.GlassCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,22 +61,22 @@ fun CourseOverviewScreen(
         }
     }
 
-    val courses = state.courses.sortedBy { it.nameZh }
+    val courses = remember(state.courses) { state.courses.sortedBy { it.nameZh } }
     // 手动补录的课程也列进来（issue #7 兜底：学校接口漏给的课用户自己补的），
     // 带「手动」标注与教务课程区分
-    val manual = state.plans
-        .filter { it.kind == com.zzupocket.app.domain.PlanKind.COURSE }
-        .sortedBy { it.name }
+    val manual = remember(state.plans) {
+        state.plans
+            .filter { it.kind == com.zzupocket.app.domain.PlanKind.COURSE }
+            .sortedBy { it.name }
+    }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("课程总览") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "课程总览",
+                onBack = onBack,
+                centered = true,
             )
         },
     ) { padding ->

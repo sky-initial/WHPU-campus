@@ -55,15 +55,21 @@
 
 > 本节记录当前全应用统一的视觉与性能基线，新页面与重构默认遵循；若未来整体视觉方案迭代，同步更新本节。
 
-- **双态融合视觉体系**（[Theme.kt](app/src/main/java/com/zzupocket/app/ui/theme/Theme.kt)、[GlassCard.kt](app/src/main/java/com/zzupocket/app/ui/components/GlassCard.kt)、[DesignSystem.kt](app/src/main/java/com/zzupocket/app/ui/components/DesignSystem.kt)）：
-  - 完整保留 Material You 动态取色与预设主题。
-  - **浅色模式**：极浅带色画布 + 纯净高亮度圆角卡片 + 柔和细边，靠色阶拉开层次。
-  - **深色模式**：深邃石墨画布（融入微量主题色）+ 高对比卡片底 + 0.6dp 顶部微光细边。
-- **排版与数字**：余额、电费、GPA、分数、时间轴与倒计时统一使用 `tabular()`（`fontFeatureSettings = "tnum"`）保持等宽对齐。
-- **组件复用**：二级页优先复用 `AppTopBar`、`GlassCard`、`GroupedListCard`、`GroupedActionRow`、`TintedIconBadge`、`StatusPill`、`EmptyStateCard`、`InlineMessageBanner`。
-- **流畅度红线**：
-  - 列表内卡片禁止叠加 `Modifier.shadow` 等高开销硬件阴影；动效优先走 `graphicsLayer`。
-  - 排序、过滤、分组等集合计算放入 `remember` / `derivedStateOf` 或 ViewModel，禁止在 Composable body 中随每次重组重复计算；`LazyColumn` 须提供稳定 `key`。
+- **三风格可切换美学引擎**（[Theme.kt](app/src/main/java/com/zzupocket/app/ui/theme/Theme.kt)、[UiPrefsStore.kt](app/src/main/java/com/zzupocket/app/data/prefs/UiPrefsStore.kt)、[GlassCard.kt](app/src/main/java/com/zzupocket/app/ui/components/GlassCard.kt)、[InstrumentWidgets.kt](app/src/main/java/com/zzupocket/app/ui/components/InstrumentWidgets.kt)）：
+  - 全应用通过 `LocalVisualStyle` 驱动三种可实时切换的视觉风格，并完整兼容 Material You 动态取色与预设主题：
+    - `TACTILE`（**硬件原子 · 默认**）：工业精密仪器感，哑光实体卡片、刻度电费表盘、翻页考试倒计时、60 刻度机械番茄表盘与高对比信号色点缀。
+    - `FLUID`（**流体光感**）：柔和动态氛围光晕（`AmbientAtmosphereLayer`）、柔光磨砂玻璃卡片、流体悬浮胶囊与呼吸渐进光环。
+    - `EDITORIAL`（**瑞士极简**）：高留白杂志排版、极细建筑分隔线、克制单色层级与清晰字号反差。
+- **信息架构与跟手物理交互**：
+  - 底部 4 Tab：`此刻` / `课表` / `校园` / `专注`，独立 `设置` 从「此刻」与「校园」顶栏右上角进入；底部栏由 [AdaptiveBottomDock.kt](app/src/main/java/com/zzupocket/app/ui/nav/AdaptiveBottomDock.kt) 渲染，支持**横滑切换 Tab**、弹簧滑动药丸与触觉反馈。
+  - 核心交互统一使用 [TactileMotion.kt](app/src/main/java/com/zzupocket/app/ui/components/TactileMotion.kt) 中的 `bouncyClickable`（按压微缩 + 物理弹簧回弹 + 轻触觉）与 [SharedTransitionSupport.kt](app/src/main/java/com/zzupocket/app/ui/components/SharedTransitionSupport.kt)（`SharedTransitionLayout` + `sharedBoundsIfAvailable`，测试单独挂载时安全降级）。
+- **课表与番茄钟基线**：
+  - 课表页采用极简顶部（`第X周 周Y` + 日期 + 右侧四图标）、左侧堆叠节次时间、默认 `CourseTextMode.NAME_TEACHER_ROOM`（课名 + 老师 + `@地点`）、右侧悬浮「回到本周」书签，并支持「周网格 / 当日流」一键切换。
+  - 番茄钟支持空闲态沿圆环手指拖曳调时（5 分钟吸附步进 + 轻触觉）与快捷时长预设。
+- **排版、复用与流畅度红线**：
+  - 余额、电费、GPA、分数、时间轴、节次钟点与倒计时统一使用 `tabular()`（`fontFeatureSettings = "tnum"`）。
+  - 二级页优先复用 `AppTopBar`、`GlassCard`、`GroupedListCard`、`GroupedActionRow`、`TintedIconBadge`、`StatusPill`、`EmptyStateCard`、`InlineMessageBanner`。
+  - 列表内卡片禁止叠加高开销硬件阴影；动效优先走 `graphicsLayer`；排序/过滤/分组放入 `remember` / `derivedStateOf` 或 ViewModel；`LazyColumn` 须提供稳定 `key`。
 - **内置 WebView**：学校登录与服务页保持 `useWideViewPort`、`loadWithOverviewMode`、`imePadding()`、`WebViewVhFix` 与 `WebViewOverlayClampFix`，避免视口塌陷与弹窗裁切。
 
 ---

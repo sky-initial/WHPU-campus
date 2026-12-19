@@ -1,6 +1,8 @@
 package com.zzupocket.app.ui.nav
 
 import android.net.Uri
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -46,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -80,6 +83,8 @@ import com.zzupocket.app.ui.about.WhpuUpdateDialog
 import com.zzupocket.app.ui.campus.CampusServiceScreen
 import com.zzupocket.app.ui.campus.LibraryServicesScreen
 import com.zzupocket.app.ui.campus.WhpuCampusHubScreen
+import com.zzupocket.app.ui.components.LocalSharedTransitionScope
+import com.zzupocket.app.ui.components.ProvideAnimatedVisibilityScope
 import com.zzupocket.app.ui.focus.FocusScreen
 import com.zzupocket.app.ui.focus.FocusStatsScreen
 import com.zzupocket.app.ui.schedule.BackgroundCropScreen
@@ -131,6 +136,7 @@ private const val ROUTE_SETTINGS = "settings"
 /** "重新裁剪"时用这个占位值代替相册 URI */
 private const val CROP_SOURCE_SAVED = "saved"
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     val navController = rememberNavController()
@@ -231,77 +237,83 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
             containerColor = Color.Transparent,
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding)) {
-                NavHost(
-                    navController = navController,
-                    startDestination = Destination.TODAY.route,
-                    enterTransition = {
-                        val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
-                        if (isTabSwitch) {
-                            fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing))
-                        } else {
-                            slideInHorizontally(
-                                initialOffsetX = { it / 10 },
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            ) + fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
+                SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = Destination.TODAY.route,
+                            enterTransition = {
+                                val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
+                                if (isTabSwitch) {
+                                    fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                                } else {
+                                    slideInHorizontally(
+                                        initialOffsetX = { it / 10 },
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    ) + fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
+                                }
+                            },
+                            exitTransition = {
+                                val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
+                                if (isTabSwitch) {
+                                    fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing))
+                                } else {
+                                    fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                                }
+                            },
+                            popEnterTransition = {
+                                fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(
+                                    targetOffsetX = { it / 10 },
+                                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                ) + fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                            },
+                        ) {
+                        composable(Destination.TODAY.route) {
+                            ProvideAnimatedVisibilityScope(this) {
+                                TodayScreen(
+                                    onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                                    onOpenDiagnostics = { navController.navigate(ROUTE_DIAGNOSTICS) },
+                                    onOpenSchedule = { switchTab(Destination.SCHEDULE.route) },
+                                    onOpenExams = { navController.navigate(AppRoutes.CURRENT_EXAMS) },
+                                    onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
+                                    onOpenCard = { navController.navigate(ROUTE_CARD) },
+                                    onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                                    onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                                    onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                    hasUpdate = hasUpdate,
+                                )
+                            }
                         }
-                    },
-                    exitTransition = {
-                        val isTabSwitch = initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
-                        if (isTabSwitch) {
-                            fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing))
-                        } else {
-                            fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                        composable(Destination.SCHEDULE.route) {
+                            ScheduleScreen(
+                                onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                                onOpenOverview = { semesterId ->
+                                    navController.navigate("$ROUTE_OVERVIEW/$semesterId")
+                                },
+                                onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
+                            )
                         }
-                    },
-                    popEnterTransition = {
-                        fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing))
-                    },
-                    popExitTransition = {
-                        slideOutHorizontally(
-                            targetOffsetX = { it / 10 },
-                            animationSpec = tween(200, easing = FastOutSlowInEasing),
-                        ) + fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
-                    },
-                ) {
-                composable(Destination.TODAY.route) {
-                    TodayScreen(
-                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
-                        onOpenDiagnostics = { navController.navigate(ROUTE_DIAGNOSTICS) },
-                        onOpenSchedule = { switchTab(Destination.SCHEDULE.route) },
-                        onOpenExams = { navController.navigate(AppRoutes.CURRENT_EXAMS) },
-                        onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
-                        onOpenCard = { navController.navigate(ROUTE_CARD) },
-                        onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
-                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
-                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                        hasUpdate = hasUpdate,
-                    )
-                }
-                composable(Destination.SCHEDULE.route) {
-                    ScheduleScreen(
-                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
-                        onOpenOverview = { semesterId ->
-                            navController.navigate("$ROUTE_OVERVIEW/$semesterId")
-                        },
-                        onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
-                    )
-                }
-                composable(Destination.FOCUS.route) {
-                    FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
-                }
-                composable(Destination.CAMPUS.route) {
-                    WhpuCampusHubScreen(
-                        hasUpdate = hasUpdate,
-                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                        onOpenCard = { navController.navigate(ROUTE_CARD) },
-                        onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
-                        onOpenGrades = { navController.navigate(ROUTE_GRADES) },
-                        onOpenExams = { navController.navigate(ROUTE_EXAMS) },
-                        onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
-                        onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
-                        onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
-                    )
-                }
+                        composable(Destination.FOCUS.route) {
+                            FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
+                        }
+                        composable(Destination.CAMPUS.route) {
+                            ProvideAnimatedVisibilityScope(this) {
+                                WhpuCampusHubScreen(
+                                    hasUpdate = hasUpdate,
+                                    onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                    onOpenCard = { navController.navigate(ROUTE_CARD) },
+                                    onOpenElectricity = { navController.navigate(ROUTE_ELECTRICITY) },
+                                    onOpenGrades = { navController.navigate(ROUTE_GRADES) },
+                                    onOpenExams = { navController.navigate(ROUTE_EXAMS) },
+                                    onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                                    onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
+                                    onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
+                                )
+                            }
+                        }
                 composable(ROUTE_SETTINGS) {
                     var showExport by remember { mutableStateOf(false) }
                     var showUpdate by remember { mutableStateOf(false) }
@@ -392,16 +404,24 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     FocusStatsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(ROUTE_ELECTRICITY) {
-                    com.zzupocket.app.ui.campus.WhpuElectricityScreen(onBack = { navController.popBackStack() },
-                        onLogin = { navController.navigate(AppRoutes.ELECTRICITY_WEB) })
+                    ProvideAnimatedVisibilityScope(this) {
+                        com.zzupocket.app.ui.campus.WhpuElectricityScreen(
+                            onBack = { navController.popBackStack() },
+                            onLogin = { navController.navigate(AppRoutes.ELECTRICITY_WEB) },
+                        )
+                    }
                 }
                 composable(AppRoutes.ELECTRICITY_WEB) {
                     CampusServiceScreen(WhpuCampusService.ELECTRICITY, onBack = { navController.popBackStack() },
                         onElectricitySignedIn = { navController.popBackStack() })
                 }
                 composable(ROUTE_CARD) {
-                    com.zzupocket.app.ui.campus.WhpuCardScreen(onBack = { navController.popBackStack() },
-                        onLogin = { navController.navigate(AppRoutes.CARD_WEB) })
+                    ProvideAnimatedVisibilityScope(this) {
+                        com.zzupocket.app.ui.campus.WhpuCardScreen(
+                            onBack = { navController.popBackStack() },
+                            onLogin = { navController.navigate(AppRoutes.CARD_WEB) },
+                        )
+                    }
                 }
                 composable(AppRoutes.CARD_WEB) {
                     CampusServiceScreen(WhpuCampusService.CARD, onBack = { navController.popBackStack() },
@@ -416,11 +436,13 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 }
                 listOf(ROUTE_EXAMS, AppRoutes.CURRENT_EXAMS).forEach { route ->
                     composable(route) {
-                        com.zzupocket.app.ui.exams.WhpuExamScreen(
-                            onBack = { navController.popBackStack() },
-                            onLogin = { navController.navigate(ROUTE_EXAM_LOGIN) },
-                            preferCurrentTerm = route == AppRoutes.CURRENT_EXAMS,
-                        )
+                        ProvideAnimatedVisibilityScope(this) {
+                            com.zzupocket.app.ui.exams.WhpuExamScreen(
+                                onBack = { navController.popBackStack() },
+                                onLogin = { navController.navigate(ROUTE_EXAM_LOGIN) },
+                                preferCurrentTerm = route == AppRoutes.CURRENT_EXAMS,
+                            )
+                        }
                     }
                 }
                 composable(ROUTE_EXAM_LOGIN) {
@@ -430,10 +452,12 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     )
                 }
                 composable(ROUTE_GRADES) {
-                    com.zzupocket.app.ui.grades.WhpuGradeScreen(
-                        onBack = { navController.popBackStack() },
-                        onLogin = { navController.navigate(ROUTE_GRADE_LOGIN) },
-                    )
+                    ProvideAnimatedVisibilityScope(this) {
+                        com.zzupocket.app.ui.grades.WhpuGradeScreen(
+                            onBack = { navController.popBackStack() },
+                            onLogin = { navController.navigate(ROUTE_GRADE_LOGIN) },
+                        )
+                    }
                 }
                 composable(ROUTE_GRADE_LOGIN) {
                     com.zzupocket.app.ui.login.WhpuLoginScreen(
@@ -450,6 +474,8 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 composable(ROUTE_DIAGNOSTICS) {
                     UnavailableCampusService()
                 }
+                        }
+                    }
                 }
 
                 // ⑤ 悬浮胶囊 dock —— 覆盖层（对齐内容 Box 的底部）：

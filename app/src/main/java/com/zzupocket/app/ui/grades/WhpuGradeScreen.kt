@@ -25,9 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,7 +77,9 @@ import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
 import com.zzupocket.app.ui.components.SectionHeader
+import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.WhpuTermSelector
+import com.zzupocket.app.ui.components.sharedBoundsIfAvailable
 import com.zzupocket.app.ui.components.whpuQueryTermViewModel
 import com.zzupocket.app.ui.login.WhpuAccountChangeDialog
 import com.zzupocket.app.ui.theme.LocalIsDarkTheme
@@ -220,7 +222,8 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (selection.loaded && allCached.isNotEmpty()) {
+            val showGpaHero = selection.loaded && allCached.isNotEmpty()
+            if (showGpaHero) {
                 item(key = "gpa_summary") {
                     GpaSummaryCard(
                         summary = gpaSummary,
@@ -231,12 +234,17 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                         onSelectScope = { gpaAllTerms = it },
                         onSelectFilter = { gradeFilter = it },
                         onOpenExport = { showExportDialog = true },
+                        modifier = Modifier.sharedBoundsIfAvailable(SharedKeys.GRADES),
                     )
                 }
             }
 
             item(key = "term_controls") {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!showGpaHero) Modifier.sharedBoundsIfAvailable(SharedKeys.GRADES) else Modifier),
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -264,7 +272,7 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                                 enabled = !busy && selection.enabled,
                                 shape = RoundedCornerShape(14.dp),
                             ) {
-                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("学校登录 / 换账号")
                             }
@@ -456,10 +464,11 @@ private fun GpaSummaryCard(
     onSelectScope: (Boolean) -> Unit,
     onSelectFilter: (GradeFilter) -> Unit,
     onOpenExport: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDarkTheme.current
     GlassCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         containerColor = if (dark) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {

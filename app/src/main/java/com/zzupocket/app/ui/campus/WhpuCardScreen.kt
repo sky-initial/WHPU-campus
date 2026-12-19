@@ -71,7 +71,9 @@ import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
 import com.zzupocket.app.ui.components.SectionHeader
+import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.TintedIconBadge
+import com.zzupocket.app.ui.components.sharedBoundsIfAvailable
 import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 import com.zzupocket.app.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
@@ -215,6 +217,7 @@ fun WhpuCardScreen(
                         card = card,
                         totals = totals,
                         fetchedAt = current.fetchedAt,
+                        modifier = Modifier.sharedBoundsIfAvailable(SharedKeys.CAMPUS_CARD),
                     )
                 }
             }
@@ -257,24 +260,28 @@ fun WhpuCardScreen(
 
             if (current == null) {
                 item(key = "empty") {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.CreditCard,
-                        title = "尚未同步校园卡",
-                        description = "在学校网页完成登录，选择“虚拟校园卡”，再点击“同步余额与账单”。",
-                        action = {
-                            Button(onClick = onLogin, shape = RoundedCornerShape(14.dp)) {
-                                Text("前往学校登录")
-                            }
-                        },
-                    )
+                    Box(Modifier.sharedBoundsIfAvailable(SharedKeys.CAMPUS_CARD)) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.CreditCard,
+                            title = "尚未同步校园卡",
+                            description = "在学校网页完成登录，选择“虚拟校园卡”，再点击“同步余额与账单”。",
+                            action = {
+                                Button(onClick = onLogin, shape = RoundedCornerShape(14.dp)) {
+                                    Text("前往学校登录")
+                                }
+                            },
+                        )
+                    }
                 }
             } else if (card == null) {
                 item(key = "no_card") {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.CreditCard,
-                        title = "未检测到校园卡",
-                        description = "学校当前未返回校园卡信息，可前往官方网页核对。",
-                    )
+                    Box(Modifier.sharedBoundsIfAvailable(SharedKeys.CAMPUS_CARD)) {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.CreditCard,
+                            title = "未检测到校园卡",
+                            description = "学校当前未返回校园卡信息，可前往官方网页核对。",
+                        )
+                    }
                 }
             } else {
                 item(key = "tx_header") {
@@ -331,6 +338,7 @@ private fun PhysicalCampusCardHero(
     card: WhpuCard,
     totals: WhpuCardTotals?,
     fetchedAt: Long,
+    modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDarkTheme.current
     val primary = MaterialTheme.colorScheme.primary
@@ -365,7 +373,7 @@ private fun PhysicalCampusCardHero(
                 ),
             ),
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Box(
             modifier = Modifier

@@ -55,8 +55,10 @@ import com.zzupocket.app.ui.components.FlipCountdownDigits
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.GpaPrecisionScale
 import com.zzupocket.app.ui.components.MiniPhysicalCampusCard
+import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.TintedIconBadge
 import com.zzupocket.app.ui.components.bouncyClickable
+import com.zzupocket.app.ui.components.sharedBoundsIfAvailable
 import com.zzupocket.app.ui.nav.DOCK_CLEARANCE
 import com.zzupocket.app.ui.theme.LocalVisualStyle
 import com.zzupocket.app.ui.theme.TactileColors
@@ -163,6 +165,7 @@ fun WhpuCampusHubScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .sharedBoundsIfAvailable(SharedKeys.CAMPUS_CARD)
                                     .bouncyClickable(onClick = onOpenCard)
                                     .padding(horizontal = 18.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -188,6 +191,7 @@ fun WhpuCampusHubScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .sharedBoundsIfAvailable(SharedKeys.ELECTRICITY)
                                     .bouncyClickable(onClick = onOpenElectricity)
                                     .padding(horizontal = 18.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -253,6 +257,7 @@ fun WhpuCampusHubScreen(
                         } ?: "点此登录虚拟校园卡并同步账单",
                         cardTail = selectedCard?.account?.takeIf { it.length >= 4 }?.takeLast(4),
                         onClick = onOpenCard,
+                        modifier = Modifier.sharedBoundsIfAvailable(SharedKeys.CAMPUS_CARD),
                     )
                 }
 
@@ -266,7 +271,10 @@ fun WhpuCampusHubScreen(
                     ) {
                         GlassCard(
                             onClick = onOpenElectricity,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .sharedBoundsIfAvailable(SharedKeys.ELECTRICITY),
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -304,7 +312,10 @@ fun WhpuCampusHubScreen(
 
                         GlassCard(
                             onClick = onOpenGrades,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .sharedBoundsIfAvailable(SharedKeys.GRADES),
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -353,7 +364,10 @@ fun WhpuCampusHubScreen(
                     ) {
                         GlassCard(
                             onClick = onOpenExams,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .sharedBoundsIfAvailable(SharedKeys.EXAMS),
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(16.dp),
