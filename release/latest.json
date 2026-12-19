@@ -1,11 +1,11 @@
 {
-  "version": "1.0.3",
-  "notes": "WHPU Pocket v1.0.3：前端升级融合版双态视觉体系（浅色通透色阶 + 深色石墨微光高对比），重构「今天」Bento 首页、「更多」分组服务台、校园卡实体卡面、电费/成绩/考试及免打扰页面并优化页面转场流畅度；修复学校登录页滑块拼图验证码弹窗顶部裁切问题。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.3",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.3/WHPU-Pocket-1.0.3.apk",
-  "apkName": "WHPU-Pocket-1.0.3.apk",
+  "version": "1.0.4",
+  "notes": "• 检查更新实时性修复：优先通过国内实时反代（gh-proxy / hk.gh-proxy / ghfast）与 GitHub API 获取最新版本，jsDelivr 退居兜底，解决刚发版后因 CDN 长缓存导致仍提示旧版本的问题。\n• 弹窗直接查看更新内容：无论「发现新版本」还是「当前已是最新」，检查更新界面均直接展示可滚动的格式化更新日志卡片。\n• 打开即刷新与防倒退：打开检查更新弹窗自动刷新最新清单，并保护已获取的更高版本不被落后节点覆盖。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.4",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.4/WHPU-Pocket-1.0.4.apk",
+  "apkName": "WHPU-Pocket-1.0.4.apk",
   "apkSizeBytes": 6453320,
-  "apkSha256": "497315C3DC6B08D8DCDB4AB017EE5BDC6BE7B5F970F5F54F47F432914DF0ED7C",
+  "apkSha256": "2F0B1E9B396D4CA4EBAE19A7FC6527866BED0827389AEC26043A4BAEA48C711D",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
