@@ -1,6 +1,7 @@
 package com.zzupocket.app.ui.theme
 
 import androidx.compose.ui.graphics.luminance
+import com.zzupocket.app.data.prefs.AppVisualStyle
 import com.zzupocket.app.ui.web.WebViewOverlayClampFix
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,27 +9,26 @@ import org.junit.Test
 class ThemeRefinementAndOverlayTest {
 
     @Test
-    fun lightSchemeKeepsCardSurfaceBrighterThanCanvasBackground() {
-        val base = MaterialYouScheme.fromSeed(seedArgb = 0xFF006A6A.toInt(), dark = false)
-        val refined = refineColorScheme(base, dark = false)
-        assertTrue(
-            "Light mode card surfaceContainerLowest should stand out cleanly above background",
-            refined.surfaceContainerLowest.luminance() > refined.background.luminance(),
-        )
-    }
+    fun allVisualStylesMaintainReadableSurfaceContrastInLightAndDarkModes() {
+        val lightBase = MaterialYouScheme.fromSeed(seedArgb = 0xFF006A6A.toInt(), dark = false)
+        val darkBase = MaterialYouScheme.fromSeed(seedArgb = 0xFF3F51B5.toInt(), dark = true)
 
-    @Test
-    fun darkSchemeUsesDeepGraphiteCanvasWithElevatedCardSurface() {
-        val base = MaterialYouScheme.fromSeed(seedArgb = 0xFF3F51B5.toInt(), dark = true)
-        val refined = refineColorScheme(base, dark = true)
-        assertTrue(
-            "Dark mode canvas background should be deep obsidian-graphite",
-            refined.background.luminance() < 0.03f,
-        )
-        assertTrue(
-            "Dark mode card surfaceContainer should be visibly elevated above obsidian background",
-            refined.surfaceContainer.luminance() > refined.background.luminance(),
-        )
+        AppVisualStyle.entries.forEach { style ->
+            val light = refineColorScheme(lightBase, dark = false, style = style)
+            assertTrue(
+                "$style light card surfaceContainerLowest should stand out cleanly above background",
+                light.surfaceContainerLowest.luminance() > light.background.luminance(),
+            )
+            val dark = refineColorScheme(darkBase, dark = true, style = style)
+            assertTrue(
+                "$style dark canvas background should remain deep",
+                dark.background.luminance() < 0.03f,
+            )
+            assertTrue(
+                "$style dark card surfaceContainer should be visibly elevated above background",
+                dark.surfaceContainer.luminance() > dark.background.luminance(),
+            )
+        }
     }
 
     @Test
