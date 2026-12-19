@@ -1,11 +1,11 @@
 {
-  "version": "1.0.2",
-  "notes": "WHPU Pocket v1.0.2：成绩查询页新增平均学分绩点（GPA）与加权平均分统计（支持当前学期 / 全部已缓存学期与课程性质筛选），支持导出成绩总汇（Excel 兼容 CSV、高清长图 PNG、纯文本与 JSON）。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.2",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.2/WHPU-Pocket-1.0.2.apk",
-  "apkName": "WHPU-Pocket-1.0.2.apk",
-  "apkSizeBytes": 6371368,
-  "apkSha256": "358101626A35387A5264DBE684B898377D03196434FFFC3F0D34C3C332F783C4",
+  "version": "1.0.3",
+  "notes": "WHPU Pocket v1.0.3：前端升级融合版双态视觉体系（浅色通透色阶 + 深色石墨微光高对比），重构「今天」Bento 首页、「更多」分组服务台、校园卡实体卡面、电费/成绩/考试及免打扰页面并优化页面转场流畅度；修复学校登录页滑块拼图验证码弹窗顶部裁切问题。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.0.3",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.0.3/WHPU-Pocket-1.0.3.apk",
+  "apkName": "WHPU-Pocket-1.0.3.apk",
+  "apkSizeBytes": 6453320,
+  "apkSha256": "497315C3DC6B08D8DCDB4AB017EE5BDC6BE7B5F970F5F54F47F432914DF0ED7C",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
