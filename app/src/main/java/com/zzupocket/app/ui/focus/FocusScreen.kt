@@ -75,9 +75,21 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zzupocket.app.data.db.FocusTagEntity
+import com.zzupocket.app.data.prefs.AppVisualStyle
 import com.zzupocket.app.data.prefs.TimerPreset
 import com.zzupocket.app.domain.FocusRecord
+import com.zzupocket.app.ui.components.AmbientAtmosphereLayer
+import com.zzupocket.app.ui.components.bouncyClickable
 import com.zzupocket.app.ui.nav.DOCK_CLEARANCE
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.LocalVisualStyle
+import com.zzupocket.app.ui.theme.TactileColors
+import com.zzupocket.app.ui.theme.tabular
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
 import com.zzupocket.app.domain.FocusStats
 import com.zzupocket.app.domain.Phase
 import com.zzupocket.app.domain.PomodoroClock
@@ -113,58 +125,63 @@ fun FocusScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "专注",
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                },
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                actions = {
-                    IconButton(onClick = onOpenStats) {
-                        Icon(Icons.Filled.Insights, contentDescription = "学习统计")
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Filled.Tune, contentDescription = "计时设置")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                // 悬浮 dock 是覆盖层：垫出尾部余量，「今天」统计卡能完整滚出胶囊
-                .padding(bottom = DOCK_CLEARANCE),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Spacer(Modifier.height(2.dp))
+    Box(Modifier.fillMaxSize()) {
+        AmbientAtmosphereLayer()
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "专注",
+                            style = MaterialTheme.typography.headlineLarge,
+                        )
+                    },
+                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
+                    actions = {
+                        IconButton(onClick = onOpenStats) {
+                            Icon(Icons.Filled.Insights, contentDescription = "学习统计")
+                        }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Filled.Tune, contentDescription = "计时设置")
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = DOCK_CLEARANCE + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                Spacer(Modifier.height(2.dp))
 
-            TimerDial(ui)
+                FocusDialInstrument(
+                    ui = ui,
+                    onSetFocusMinutes = vm::setFocusMinutes,
+                )
 
-            Controls(ui, vm)
+                Controls(ui, vm)
 
-            TagSection(
-                ui = ui,
-                onToggle = vm::toggleTag,
-                onNew = { showNewTag = true },
-                onManage = { showManageTags = true },
-            )
+                TagSection(
+                    ui = ui,
+                    onToggle = vm::toggleTag,
+                    onNew = { showNewTag = true },
+                    onManage = { showManageTags = true },
+                )
 
-            TodayCard(ui, onManual = { showManual = true })
+                TodayCard(ui, onManual = { showManual = true })
 
-            TodayRecords(ui.todayRecords, onDelete = vm::deleteRecord)
+                TodayRecords(ui.todayRecords, onDelete = vm::deleteRecord)
 
-            Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 
@@ -214,87 +231,13 @@ fun FocusScreen(
     }
 }
 
-// ── 计时圆盘 ──────────────────────────────────────────────────────────────
-
-@Composable
-private fun TimerDial(ui: FocusUiState) {
-    val phase = ui.timer.phase
-    val total = ui.displayTotalSeconds.coerceAtLeast(1)
-    val remaining = if (ui.timer.idle) total else ui.timer.remainingSeconds
-    val progress = if (ui.timer.idle) 0f else ui.timer.progress
-
-    val ringColor = when (phase) {
-        Phase.FOCUS -> MaterialTheme.colorScheme.primary
-        Phase.SHORT_BREAK -> MaterialTheme.colorScheme.tertiary
-        Phase.LONG_BREAK -> MaterialTheme.colorScheme.secondary
-    }
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(232.dp)) {
-            val strokeWidth = 14.dp.toPx()
-            val inset = strokeWidth / 2f
-            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-            drawArc(
-                color = trackColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-            )
-            if (progress > 0f) {
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = when {
-                    ui.timer.idle -> "下一个：${phase.label}"
-                    ui.timer.paused -> "${phase.label} · 已暂停"
-                    else -> phase.label
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = ringColor,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = PomodoroClock.format(remaining),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = ui.tagName.ifBlank { "未分类" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (ui.timer.snapshot.focusRound > 0 && ui.prefs.longBreakEvery > 0) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "长休息前已专注 ${ui.timer.snapshot.focusRound % ui.prefs.longBreakEvery}" +
-                        "/${ui.prefs.longBreakEvery} 个",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-// ── 控制按钮 ──────────────────────────────────────────────────────────────
+// ── 控制按钮（按三套风格适配胶囊质感与弹簧触感） ─────────────────────────
 
 @Composable
 private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
+    val style = LocalVisualStyle.current
+    val dark = LocalIsDarkTheme.current
+    val scheme = MaterialTheme.colorScheme
     val idle = ui.timer.idle
     val label = when {
         idle && ui.timer.phase == Phase.FOCUS -> "开始专注"
@@ -302,49 +245,77 @@ private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
         ui.timer.paused -> "继续"
         else -> "暂停"
     }
+    val btnBg = when (style) {
+        AppVisualStyle.TACTILE -> if (ui.timer.running) {
+            if (dark) TactileColors.MatteObsidianHigh else TactileColors.MatteObsidian
+        } else {
+            TactileColors.AccentOrange
+        }
+        AppVisualStyle.FLUID -> scheme.primary
+        AppVisualStyle.EDITORIAL -> scheme.onSurface
+    }
+    val btnFg = when (style) {
+        AppVisualStyle.TACTILE -> Color.White
+        AppVisualStyle.FLUID -> scheme.onPrimary
+        AppVisualStyle.EDITORIAL -> scheme.background
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = {
-                when {
-                    idle -> vm.start()
-                    ui.timer.paused -> vm.resume()
-                    else -> vm.pause()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = btnBg,
+            contentColor = btnFg,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .bouncyClickable(pressedScale = 0.97f) {
+                    when {
+                        idle -> vm.start()
+                        ui.timer.paused -> vm.resume()
+                        else -> vm.pause()
+                    }
+                },
         ) {
-            Icon(
-                if (ui.timer.running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = null,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (ui.timer.running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = vm::skip,
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Filled.SkipNext, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("跳过")
-            }
-            OutlinedButton(
-                onClick = { vm.extend(5) },
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) { Text("+5 分钟") }
-            OutlinedButton(
-                onClick = vm::stop,
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Filled.Stop, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("结束")
+        AnimatedVisibility(visible = !idle) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = vm::skip,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("跳过")
+                }
+                OutlinedButton(
+                    onClick = { vm.extend(5) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) { Text("+5 分钟") }
+                OutlinedButton(
+                    onClick = vm::stop,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("结束")
+                }
             }
         }
     }

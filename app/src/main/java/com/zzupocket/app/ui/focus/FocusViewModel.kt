@@ -149,6 +149,16 @@ class FocusViewModel : ViewModel() {
 
     fun applyPreset(preset: TimerPreset) = viewModelScope.launch { prefsStore.setPreset(preset) }
 
+    fun setFocusMinutes(minutes: Int) = viewModelScope.launch {
+        val current = prefsStore.current()
+        prefsStore.setDurations(
+            focus = minutes.coerceIn(5, 120),
+            short = current.shortBreakMinutes,
+            long = current.longBreakMinutes,
+            every = current.longBreakEvery,
+        )
+    }
+
     fun saveDurations(focus: Int, short: Int, long: Int, every: Int) = viewModelScope.launch {
         prefsStore.setDurations(focus, short, long, every)
     }
