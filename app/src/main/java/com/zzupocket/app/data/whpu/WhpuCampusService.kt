@@ -5,6 +5,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 enum class WhpuCampusService(val title: String, val entry: String, val instruction: String) {
     CARD("校园卡", PORTAL_ENTRY, "在融合门户选择“虚拟校园卡”，查看余额与账单。"),
     ELECTRICITY("宿舍电费", PORTAL_ENTRY, "在融合门户选择“虚拟校园卡 → 电费缴纳”，再选择对应楼栋。若学校服务暂时不可用，请稍后重试。"),
+    TUITION("学费缴纳", PORTAL_ENTRY, "在融合门户选择“学生网上缴费系统”，登录后自动保存登录态，也可直接在官方页面完成微信缴费。"),
     SEAT("座位预约", SEAT_ENTRY, "使用学校官方页面选座、预约和签到。"),
     ;
 
@@ -21,10 +22,28 @@ enum class WhpuCampusService(val title: String, val entry: String, val instructi
                 "wx.tenpay.com",
                 "payapp.weixin.qq.com",
             )
+            TUITION -> setOf(
+                "e.whpu.edu.cn",
+                "cas.whpu.edu.cn",
+                "sec.whpu.edu.cn",
+                WHPU_TUITION_HOST,
+                "wx.tenpay.com",
+                "payapp.weixin.qq.com",
+            )
             SEAT -> setOf("office.chaoxing.com", "passport2.chaoxing.com")
         }
         return parsed.scheme == "https" && parsed.port == 443 && parsed.username.isEmpty() &&
             parsed.password.isEmpty() && parsed.host in hosts
+    }
+
+    /** The fusion portal links tuition via HTTP:80; upgrade verified top-level GET navigations to HTTPS:443. */
+    fun httpsUpgradeUrl(url: String, method: String, isMainFrame: Boolean): String? {
+        if (this != TUITION || !isMainFrame || !method.equals("GET", ignoreCase = true)) return null
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http" || parsed.host != WHPU_TUITION_HOST || parsed.port != 80 ||
+            parsed.username.isNotEmpty() || parsed.password.isNotEmpty()
+        ) return null
+        return parsed.newBuilder().scheme("https").port(443).build().toString()
     }
 
     fun isExternalPaymentUri(url: String): Boolean {

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.zzupocket.app.data.whpu.WhpuCardSessionStore
+import com.zzupocket.app.data.whpu.WhpuTuitionSessionStore
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -114,6 +115,31 @@ class TokenStore(context: Context) {
         }
     }
 
+    fun whpuTuitionSessionStore(): WhpuTuitionSessionStore = object : WhpuTuitionSessionStore {
+        override fun load(): WhpuTuitionSessionStore.StoredSession? {
+            val cookie = prefs.getString(KEY_WHPU_TUITION_COOKIE, null)?.takeIf { it.isNotBlank() } ?: return null
+            val ua = prefs.getString(KEY_WHPU_TUITION_UA, null)?.takeIf { it.isNotBlank() } ?: return null
+            val origin = prefs.getString(KEY_WHPU_TUITION_ORIGIN, null)?.takeIf { it.isNotBlank() } ?: return null
+            return WhpuTuitionSessionStore.StoredSession(cookie = cookie, userAgent = ua, origin = origin)
+        }
+
+        override fun save(session: WhpuTuitionSessionStore.StoredSession) {
+            prefs.edit()
+                .putString(KEY_WHPU_TUITION_COOKIE, session.cookie)
+                .putString(KEY_WHPU_TUITION_UA, session.userAgent)
+                .putString(KEY_WHPU_TUITION_ORIGIN, session.origin)
+                .apply()
+        }
+
+        override fun clear() {
+            prefs.edit()
+                .remove(KEY_WHPU_TUITION_COOKIE)
+                .remove(KEY_WHPU_TUITION_UA)
+                .remove(KEY_WHPU_TUITION_ORIGIN)
+                .apply()
+        }
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -132,5 +158,8 @@ class TokenStore(context: Context) {
         private const val KEY_WHPU_CARD_UA = "whpu_card_ua"
         private const val KEY_WHPU_CARD_ORIGIN = "whpu_card_origin"
         private const val KEY_WHPU_CARD_FEE_ITEMS = "whpu_card_fee_items"
+        private const val KEY_WHPU_TUITION_COOKIE = "whpu_tuition_cookie"
+        private const val KEY_WHPU_TUITION_UA = "whpu_tuition_ua"
+        private const val KEY_WHPU_TUITION_ORIGIN = "whpu_tuition_origin"
     }
 }

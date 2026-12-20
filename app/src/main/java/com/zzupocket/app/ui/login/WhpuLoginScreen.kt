@@ -186,6 +186,7 @@ fun WhpuLoginScreen(
             imported = false
             scope.launch {
                 AppGraph.whpuCardSession.clear()
+                AppGraph.whpuTuitionSession.clear()
                 WebStorage.getInstance().deleteAllData()
                 CookieManager.getInstance().removeAllCookies {
                     CookieManager.getInstance().flush()

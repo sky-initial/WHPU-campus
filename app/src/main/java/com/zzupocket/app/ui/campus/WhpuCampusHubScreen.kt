@@ -21,17 +21,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.LocalLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,13 +46,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.data.prefs.AppVisualStyle
+import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.whpu.GradeFilter
 import com.zzupocket.app.data.whpu.WhpuCalendar
 import com.zzupocket.app.data.whpu.WhpuExamAgenda
 import com.zzupocket.app.data.whpu.WhpuGradeGpaCalculator
 import com.zzupocket.app.data.whpu.cardMoney
+import com.zzupocket.app.data.whpu.formatTuitionMoney
 import com.zzupocket.app.data.whpu.totals
 import com.zzupocket.app.dnd.ClassDndSettings
+import kotlinx.coroutines.launch
 import com.zzupocket.app.ui.components.AmbientAtmosphereLayer
 import com.zzupocket.app.ui.components.ElectricityMeterDial
 import com.zzupocket.app.ui.components.FlipCountdownDigits
@@ -79,10 +86,12 @@ fun WhpuCampusHubScreen(
     onOpenGrades: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenTuition: () -> Unit,
     onOpenClassDnd: () -> Unit,
     onOpenLogin: () -> Unit,
 ) {
     val style = LocalVisualStyle.current
+    val scope = rememberCoroutineScope()
     val cardFlow = remember { AppGraph.whpuCardRepository.observeCurrent() }
     val cardCache by cardFlow.collectAsStateWithLifecycle(initialValue = null)
     val elecFlow = remember { AppGraph.whpuElectricityRepository.observeCurrent() }
@@ -91,8 +100,24 @@ fun WhpuCampusHubScreen(
     val allGradeSnapshots by gradesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val examsFlow = remember { AppGraph.whpuExamRepository.observeCurrent() }
     val currentExams by examsFlow.collectAsStateWithLifecycle(initialValue = null)
+    val tuitionFlow = remember { AppGraph.whpuTuitionRepository.observeCurrent() }
+    val tuitionCache by tuitionFlow.collectAsStateWithLifecycle(initialValue = null)
+    val uiPrefsFlow = remember { AppGraph.uiPrefsStore.flow }
+    val uiPrefs by uiPrefsFlow.collectAsStateWithLifecycle(initialValue = UiPrefs())
     val dndFlow = remember { AppGraph.classDndController.store.flow }
     val dndSettings by dndFlow.collectAsStateWithLifecycle(initialValue = ClassDndSettings())
+
+    val unpaidFingerprint = tuitionCache?.unpaidFingerprint
+    val showUnpaidReminder = unpaidFingerprint != null &&
+        unpaidFingerprint != uiPrefs.tuitionUnpaidDismissedFingerprint
+    val tuitionStatusText = remember(tuitionCache) {
+        val current = tuitionCache ?: return@remember "去查询"
+        if (current.summary.hasUnpaid) {
+            "待缴 ${formatTuitionMoney(current.summary.totalUnpaid)}"
+        } else {
+            "已缴清"
+        }
+    }
 
     val selectedCard = cardCache?.selectedCard
     val cardTotals = remember(cardCache) { cardCache?.totals() }
@@ -149,6 +174,71 @@ fun WhpuCampusHubScreen(
                         hasUpdate = hasUpdate,
                         onClick = onOpenSettings,
                     )
+                }
+            }
+
+            if (showUnpaidReminder && tuitionCache != null) {
+                val reminderFingerprint = unpaidFingerprint!!
+                item(key = "tuition_unpaid_once_banner") {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TintedIconBadge(
+                                    icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                    tint = TactileColors.AccentOrange,
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "有待缴学费 ${formatTuitionMoney(tuitionCache!!.summary.totalUnpaid)}",
+                                        style = MaterialTheme.typography.titleSmall.tabular(),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "共 ${tuitionCache!!.summary.totalUnpaidCount} 项待缴，此提醒仅显示一次。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            AppGraph.uiPrefsStore.dismissTuitionUnpaidReminder(reminderFingerprint)
+                                        }
+                                    },
+                                ) {
+                                    Text("知道了")
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            AppGraph.uiPrefsStore.dismissTuitionUnpaidReminder(reminderFingerprint)
+                                        }
+                                        onOpenTuition()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                ) {
+                                    Text("去查看")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -233,6 +323,11 @@ fun WhpuCampusHubScreen(
                             title = "图书馆",
                             value = "借阅与座位预约",
                             onClick = onOpenLibrary,
+                        )
+                        EditorialIndexRow(
+                            title = "学费缴纳",
+                            value = tuitionStatusText,
+                            onClick = onOpenTuition,
                         )
                         EditorialIndexRow(
                             title = "上课免打扰",
@@ -445,7 +540,60 @@ fun WhpuCampusHubScreen(
                     }
                 }
 
-                // 快捷工具条：上课免打扰 + 教务同步
+                // 快捷工具条：学费缴纳 + 上课免打扰 + 教务同步
+                item(key = "hub_quick_tuition") {
+                    GlassCard(onClick = onOpenTuition, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TintedIconBadge(
+                                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                tint = if (tuitionCache?.summary?.hasUnpaid == true) {
+                                    TactileColors.AccentOrange
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "学费缴纳",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = when {
+                                        tuitionCache == null -> "待缴查询 · 历史明细 · 电子发票打印"
+                                        tuitionCache!!.summary.hasUnpaid ->
+                                            "待缴 ${formatTuitionMoney(tuitionCache!!.summary.totalUnpaid)} · ${tuitionCache!!.summary.totalUnpaidCount} 项"
+                                        else -> "已缴清 · 查看缴费历史与电子发票"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = if (tuitionCache?.summary?.hasUnpaid == true) {
+                                        TactileColors.AccentOrange
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
                 item(key = "hub_quick_row") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

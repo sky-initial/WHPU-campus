@@ -52,9 +52,14 @@ import kotlin.coroutines.resumeWithException
 
 /** Retained only in memory across rotation; auth URLs are never written to saved state. */
 @SuppressLint("SetJavaScriptEnabled")
-class CampusWebViewModel(context: Context, val service: WhpuCampusService) : ViewModel() {
+class CampusWebViewModel(
+    context: Context,
+    val service: WhpuCampusService,
+    initialUrl: String? = null,
+) : ViewModel() {
     private val appContext = context.applicationContext
     private val windowContext = MutableContextWrapper(context)
+    private val startUrl = initialUrl?.takeIf { service.allows(it) } ?: service.entry
     var loading by mutableStateOf(true)
         private set
     var error by mutableStateOf<String?>(null)
@@ -72,6 +77,10 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     var cardMessage by mutableStateOf<String?>(null)
         private set
     var cardSaved by mutableStateOf(false)
+        private set
+    var tuitionReady by mutableStateOf(false)
+        private set
+    var tuitionSaved by mutableStateOf(false)
         private set
     var sessionCaptured by mutableStateOf(false)
         private set
@@ -112,6 +121,30 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
             }
         }
     }
+    private fun scheduleTuitionAutoCapture(generation: Long) {
+        cancelAutoCapture()
+        autoCaptureJob = viewModelScope.launch {
+            for (waitMs in listOf(0L, 600L, 1600L)) {
+                if (waitMs > 0L) delay(waitMs)
+                if (cleared || generation != navigationRevision || !tuitionReady || cardSyncing) return@launch
+                val cookie = readTuitionCookie(generation) ?: continue
+                if (cleared || generation != navigationRevision) return@launch
+                try {
+                    AppGraph.whpuTuitionSession.acceptIfDifferent(
+                        cookieHeader = cookie,
+                        userAgent = webView.settings.userAgentString,
+                        isCurrent = { !cleared && generation == navigationRevision },
+                    )
+                    sessionCaptured = true
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@launch
+                }
+            }
+        }
+    }
     private fun cancelPendingFix() {
         cancelViewportFix?.invoke()
         cancelViewportFix = null
@@ -119,9 +152,14 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     private fun repairViewport(view: WebView, url: String?) {
         cancelPendingFix()
         if (cleared || !view.isAttachedToWindow || url == null || !service.allows(url)) return
+        val host = Uri.parse(url).host
+        if (host.equals(WHPU_TUITION_HOST, ignoreCase = true)) {
+            cancelViewportFix = com.zzupocket.app.ui.web.TuitionViewportFix.install(view)
+            return
+        }
         cancelViewportFix = com.zzupocket.app.ui.web.WebViewVhFix.install(view)
         com.zzupocket.app.ui.web.WebViewOverlayClampFix.install(view)
-        if (service != WhpuCampusService.SEAT && Uri.parse(url).host == "e.whpu.edu.cn") {
+        if (service != WhpuCampusService.SEAT && host == "e.whpu.edu.cn") {
             view.evaluateJavascript(com.zzupocket.app.ui.web.PortalViewportFix.JS, null)
         }
     }
@@ -147,6 +185,11 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                     error = openExternalPayment(windowContext, target)
                     return true
                 }
+                service.httpsUpgradeUrl(target, request.method, request.isForMainFrame)?.let { upgraded ->
+                    beginNavigation()
+                    view.loadUrl(upgraded)
+                    return true
+                }
                 if (service.allows(target)) {
                     val hasReferer = request.requestHeaders?.keys?.any { it.equals("Referer", ignoreCase = true) } == true
                     val referer = if (hasReferer) null else service.wechatPayReferer(view.url, target)
@@ -165,6 +208,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 navigationRevision++
                 cardReady = false
+                tuitionReady = false
                 sessionCaptured = false
                 cancelAutoCapture()
                 cancelPendingFix()
@@ -182,6 +226,9 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
             private fun syncCardReady(view: WebView, fallbackUrl: String? = null) {
                 val activeUrl = view.url ?: fallbackUrl
                 cardReady = error == null && !loading && activeUrl != null && WhpuCardWebHandoff.allows(activeUrl)
+                tuitionReady = service == WhpuCampusService.TUITION &&
+                    error == null && !loading && activeUrl != null &&
+                    WhpuTuitionWebHandoff.isAuthenticatedPage(activeUrl)
                 if (cardReady && activeUrl != null) {
                     if (activeUrl.contains("/charge-app", ignoreCase = true)) {
                         WhpuCardWebHandoff.extractObservedFeeItemId(activeUrl)?.let { id ->
@@ -189,6 +236,8 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                         }
                     }
                     scheduleAutoCapture(navigationRevision)
+                } else if (tuitionReady) {
+                    scheduleTuitionAutoCapture(navigationRevision)
                 } else {
                     cancelAutoCapture()
                 }
@@ -210,6 +259,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                 handler.cancel()
                 loading = false
                 cardReady = false
+                tuitionReady = false
                 pageErrorUrl = sslError.url
                 error = "无法验证学校页面的安全连接，请稍后重试。"
             }
@@ -217,6 +267,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                 if (request.isForMainFrame) {
                     loading = false
                     cardReady = false
+                    tuitionReady = false
                     pageErrorUrl = request.url.toString()
                     error = "页面加载失败，请检查网络后重试。"
                 }
@@ -225,6 +276,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
                 if (request.isForMainFrame) {
                     loading = false
                     cardReady = false
+                    tuitionReady = false
                     pageErrorUrl = request.url.toString()
                     error = "学校服务返回 ${response.statusCode}，可返回入口或稍后重试。"
                 }
@@ -239,13 +291,14 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
         addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             if (!started && right > left && bottom > top) {
                 started = true
-                loadUrl(service.entry)
+                loadUrl(startUrl)
             }
         }
     }
     private fun beginNavigation() {
         navigationRevision++
         cardReady = false
+        tuitionReady = false
         sessionCaptured = false
         cancelAutoCapture()
         error = null
@@ -255,8 +308,50 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     fun home() { beginNavigation(); webView.loadUrl(service.entry) }
     fun back() { beginNavigation(); webView.goBack() }
     fun consumeCardSaved() { cardSaved = false }
+    fun consumeTuitionSaved() { tuitionSaved = false }
     fun syncCard() = syncCampus(forElectricity = false)
     fun signInElectricity() = syncCampus(forElectricity = true)
+    fun syncTuition() {
+        if (cardSyncing || !tuitionReady) return
+        cancelAutoCapture()
+        cardSyncing = true
+        cardMessage = null
+        val generation = navigationRevision
+        viewModelScope.launch {
+            var revision = AppGraph.whpuTuitionSession.currentRevision()
+            try {
+                val cookie = readTuitionCookie(generation) ?: throw WhpuTuitionException.SessionExpired()
+                if (cleared || generation != navigationRevision) throw WhpuTuitionException.SessionChanged()
+                AppGraph.whpuTuitionSession.accept(
+                    cookieHeader = cookie,
+                    userAgent = webView.settings.userAgentString,
+                    expectedRevision = revision,
+                    isCurrent = { !cleared && generation == navigationRevision },
+                )
+                revision = AppGraph.whpuTuitionSession.currentRevision()
+                AppGraph.whpuTuitionRepository.refresh { !cleared && generation == navigationRevision }
+                tuitionSaved = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WhpuTuitionException) {
+                if (e is WhpuTuitionException.SessionExpired) AppGraph.whpuTuitionSession.clearIfCurrent(revision)
+                cardMessage = e.message
+            } catch (_: Exception) {
+                cardMessage = "学费同步失败，请重试。本地缓存保留。"
+            } finally {
+                cardSyncing = false
+            }
+        }
+    }
+    private fun readTuitionCookie(generation: Long = navigationRevision): String? {
+        if (cleared || generation != navigationRevision || !WhpuTuitionWebHandoff.isAuthenticatedPage(webView.url)) {
+            return null
+        }
+        CookieManager.getInstance().flush()
+        return WhpuTuitionWebHandoff.sanitizeCookie(
+            CookieManager.getInstance().getCookie("$WHPU_TUITION_ORIGIN/wsyh/aAppPage/"),
+        )
+    }
     private fun syncCampus(forElectricity: Boolean) {
         if (cardSyncing || !cardReady) return
         cancelAutoCapture()
@@ -331,18 +426,28 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
-    onCardSaved: (() -> Unit)? = null, onElectricitySignedIn: (() -> Unit)? = null) {
+fun CampusServiceScreen(
+    service: WhpuCampusService,
+    onBack: () -> Unit,
+    onCardSaved: (() -> Unit)? = null,
+    onElectricitySignedIn: (() -> Unit)? = null,
+    onTuitionSaved: (() -> Unit)? = null,
+    initialUrl: String? = null,
+) {
     val context = LocalContext.current
-    val model: CampusWebViewModel = viewModel(key = service.name, factory = viewModelFactory {
-        initializer { CampusWebViewModel(context, service) }
+    val modelKey = if (initialUrl.isNullOrBlank()) service.name else "${service.name}:${initialUrl.hashCode()}"
+    val model: CampusWebViewModel = viewModel(key = modelKey, factory = viewModelFactory {
+        initializer { CampusWebViewModel(context, service, initialUrl) }
     })
     var browserError by remember { mutableStateOf<String?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
-    val supportsHandoff = onCardSaved != null || onElectricitySignedIn != null
+    val supportsHandoff = onCardSaved != null || onElectricitySignedIn != null || onTuitionSaved != null
     LaunchedEffect(model.cardSaved) {
         if (model.cardSaved) { model.consumeCardSaved(); (onCardSaved ?: onElectricitySignedIn)?.invoke() }
+    }
+    LaunchedEffect(model.tuitionSaved) {
+        if (model.tuitionSaved) { model.consumeTuitionSaved(); onTuitionSaved?.invoke() }
     }
     BackHandler(model.canGoBack) { model.back() }
     DisposableEffect(model, context) {
@@ -357,10 +462,13 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
                     Text(service.instruction, style = MaterialTheme.typography.bodyMedium)
                     if (supportsHandoff) {
                         Text(
-                            text = if (onElectricitySignedIn != null) {
-                                "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条直接返回电费。"
-                            } else {
-                                "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条手动同步余额与账单。"
+                            text = when {
+                                onTuitionSaved != null ->
+                                    "登录门户后选择“学生网上缴费系统”，进入后会自动保存登录态，也可点击顶部按钮立即同步学费与缴费记录，或直接在此完成微信缴费。"
+                                onElectricitySignedIn != null ->
+                                    "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条直接返回电费。"
+                                else ->
+                                    "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条手动同步余额与账单。"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -372,9 +480,12 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
         )
     }
     val topSubtitle = when {
+        model.sessionCaptured && onTuitionSaved != null -> "已保存缴费登录态，可同步或直接微信缴费"
         model.sessionCaptured -> "已自动保存登录态，可直接返回"
+        model.tuitionReady && onTuitionSaved != null -> "已进入网上缴费系统，可同步学费数据"
         model.cardReady && onElectricitySignedIn != null -> "已进入虚拟校园卡，可返回电费"
         model.cardReady && onCardSaved != null -> "已进入虚拟校园卡，可同步余额"
+        onTuitionSaved != null -> "在门户选择“学生网上缴费系统”"
         supportsHandoff -> "在门户选择“虚拟卡”后自动保存登录态"
         else -> null
     }
@@ -484,7 +595,7 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
                     }
                 }
             }
-            if (supportsHandoff && model.cardReady) {
+            if ((onCardSaved != null || onElectricitySignedIn != null) && model.cardReady) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth(),
@@ -535,6 +646,45 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (onTuitionSaved != null && model.tuitionReady) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (model.sessionCaptured) {
+                                "登录态已保存，可点右侧同步或继续微信缴费"
+                            } else {
+                                "已进入学生网上缴费系统"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = model::syncTuition,
+                            enabled = !model.cardSyncing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text(
+                                text = if (model.cardSyncing) "正在同步…" else "同步学费与记录",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                 }

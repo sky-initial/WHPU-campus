@@ -106,4 +106,57 @@ class WhpuCampusServiceTest {
         assertEquals("synthetic-tok", stripped.token)
         assertEquals("bearer", stripped.type)
     }
+
+    @Test fun tuitionAllowsOfficialOriginsWeChatPaymentAndStrictCookieHandoff() {
+        val service = WhpuCampusService.TUITION
+        assertTrue(service.allows("https://e.whpu.edu.cn/"))
+        assertTrue(service.allows("https://cas.whpu.edu.cn/authserver/login"))
+        assertTrue(service.allows("https://sec.whpu.edu.cn/"))
+        assertTrue(service.allows(WHPU_TUITION_ENTRY))
+        assertTrue(service.allows("https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb"))
+        assertTrue(service.allows("https://payapp.weixin.qq.com/"))
+        assertFalse(service.allows("https://wssf.whpu.edu.cn.evil.example/wsyh/aAppPage/index.aspx"))
+        assertFalse(service.allows("http://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx"))
+        assertEquals(
+            "https://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx?ticket=ST-synthetic",
+            service.httpsUpgradeUrl(
+                "http://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx?ticket=ST-synthetic",
+                method = "GET",
+                isMainFrame = true,
+            ),
+        )
+        assertNull(
+            service.httpsUpgradeUrl(
+                "http://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx",
+                method = "POST",
+                isMainFrame = true,
+            ),
+        )
+        assertNull(
+            WhpuCampusService.CARD.httpsUpgradeUrl(
+                "http://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx",
+                method = "GET",
+                isMainFrame = true,
+            ),
+        )
+        assertFalse(service.allows("https://jwglxt.whpu.edu.cn/"))
+
+        assertTrue(service.isExternalPaymentUri("weixin://wap/pay?prepayid=synthetic"))
+        assertEquals(
+            "https://wssf.whpu.edu.cn/",
+            service.wechatPayReferer(
+                "https://wssf.whpu.edu.cn/wsyh/aAppPage/BankPagePay.aspx",
+                "https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb",
+            ),
+        )
+
+        assertTrue(WhpuTuitionWebHandoff.isAuthenticatedPage(WHPU_TUITION_ENTRY))
+        assertFalse(WhpuTuitionWebHandoff.isAuthenticatedPage("https://wssf.whpu.edu.cn/wsyh/aAppPage/index.aspx#/loginTemp/loginIng"))
+        assertFalse(WhpuTuitionWebHandoff.isAuthenticatedPage("https://wssf.whpu.edu.cn/wsyh/login.aspx"))
+        assertEquals(
+            "ASP.NET_SessionId=synthetic-val; lang=zh",
+            WhpuTuitionWebHandoff.sanitizeCookie(" ASP.NET_SessionId=synthetic-val; ; lang=zh "),
+        )
+        assertNull(WhpuTuitionWebHandoff.sanitizeCookie("ASP.NET_SessionId=bad\r\nInject: 1"))
+    }
 }
