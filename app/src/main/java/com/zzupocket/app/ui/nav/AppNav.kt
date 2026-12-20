@@ -309,6 +309,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                                     onOpenGrades = { navController.navigate(ROUTE_GRADES) },
                                     onOpenExams = { navController.navigate(ROUTE_EXAMS) },
                                     onOpenLibrary = { navController.navigate(ROUTE_LIBRARY) },
+                                    onOpenTuition = { navController.navigate(AppRoutes.TUITION) },
                                     onOpenClassDnd = { navController.navigate(AppRoutes.CLASS_DND) },
                                     onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
                                 )
@@ -426,6 +427,36 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 composable(AppRoutes.CARD_WEB) {
                     CampusServiceScreen(WhpuCampusService.CARD, onBack = { navController.popBackStack() },
                         onCardSaved = { navController.popBackStack() })
+                }
+                composable(AppRoutes.TUITION) {
+                    com.zzupocket.app.ui.campus.WhpuTuitionScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenOfficialWeb = { initialUrl ->
+                            if (initialUrl.isNullOrBlank()) {
+                                navController.navigate(AppRoutes.TUITION_WEB)
+                            } else {
+                                navController.navigate("${AppRoutes.TUITION_WEB}?url=${Uri.encode(initialUrl)}")
+                            }
+                        },
+                    )
+                }
+                composable(
+                    route = "${AppRoutes.TUITION_WEB}?url={url}",
+                    arguments = listOf(
+                        navArgument("url") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
+                ) { entry ->
+                    val rawUrl = entry.arguments?.getString("url")?.let(Uri::decode)
+                    CampusServiceScreen(
+                        service = WhpuCampusService.TUITION,
+                        onBack = { navController.popBackStack() },
+                        onTuitionSaved = { navController.popBackStack() },
+                        initialUrl = rawUrl,
+                    )
                 }
                 composable(ROUTE_LIBRARY) {
                     LibraryServicesScreen(onBack = { navController.popBackStack() },

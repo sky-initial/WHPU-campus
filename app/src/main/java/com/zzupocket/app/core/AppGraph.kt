@@ -187,6 +187,16 @@ object AppGraph {
             onOwnerVerified = { whpuCardRepository.activateOwner(it) })
     }
 
+    val whpuTuitionSession by lazy { com.zzupocket.app.data.whpu.WhpuTuitionSession(tokenStore.whpuTuitionSessionStore()) }
+    val whpuTuitionProvider by lazy { com.zzupocket.app.data.whpu.WhpuTuitionProvider(whpuTuitionSession) }
+    val whpuTuitionRepository: com.zzupocket.app.data.whpu.WhpuTuitionRepository by lazy {
+        com.zzupocket.app.data.whpu.WhpuTuitionRepository(
+            db = db,
+            source = com.zzupocket.app.data.whpu.WhpuTuitionSource { whpuTuitionProvider.fetchSnapshot() },
+            session = whpuTuitionSession,
+        )
+    }
+
     val cardRepository: CardRepository by lazy {
         CardRepository(db, ecardClient, authRepository)
     }

@@ -124,6 +124,8 @@ data class UiPrefs(
     val acRoomLabel: String? = null,
     /** 检测更新里被用户「不再提醒」的版本号（如 "0.33.0"）；null = 没屏蔽过任何版本 */
     val updateMutedVersion: String? = null,
+    /** 已在「校园」Tab 提示过一次的待缴学费快照指纹；同一欠费状态仅提示一次 */
+    val tuitionUnpaidDismissedFingerprint: String? = null,
 ) {
     val dayCount: Int get() = if (showWeekend) 7 else 5
 
@@ -192,12 +194,18 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             acRoomLabel = p[KEY_AC_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             updateMutedVersion = p[KEY_UPDATE_MUTED]?.takeIf { it.isNotBlank() },
+            tuitionUnpaidDismissedFingerprint = p[KEY_TUITION_UNPAID_DISMISSED]?.takeIf { it.isNotBlank() },
         )
     }
 
     /** 「不再提醒」该版本的红点；传 null 清掉全部屏蔽（给设置里未来可能的"重新开启提醒"用） */
     suspend fun setUpdateMutedVersion(v: String?) =
         store.edit { p -> p[KEY_UPDATE_MUTED] = v.orEmpty() }
+
+    /** 标记某次待缴学费状态已提示过一次，避免在「校园」Tab 重复打扰。 */
+    suspend fun dismissTuitionUnpaidReminder(fingerprint: String) = store.edit { p ->
+        p[KEY_TUITION_UNPAID_DISMISSED] = fingerprint
+    }
 
     suspend fun setShowWeekend(v: Boolean) = store.edit { it[KEY_SHOW_WEEKEND] = v }
     suspend fun setBlockBorder(v: BlockBorder) = store.edit { it[KEY_BLOCK_BORDER] = v.name }
@@ -355,6 +363,7 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")
         val KEY_AC_ROOM_LABEL = stringPreferencesKey("ac_room_label")
         val KEY_UPDATE_MUTED = stringPreferencesKey("update_muted_version")
+        val KEY_TUITION_UNPAID_DISMISSED = stringPreferencesKey("tuition_unpaid_dismissed_fingerprint")
 
         /** 旧版（0.31.6 及以前）研究生周次锚点：只保留键名用于一次性清理 */
         val KEY_GMS_WEEK_ONE = androidx.datastore.preferences.core.longPreferencesKey("gms_week_one_epoch_day")
