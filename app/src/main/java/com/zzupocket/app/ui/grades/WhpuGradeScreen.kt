@@ -65,10 +65,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.data.whpu.GradeFilter
 import com.zzupocket.app.data.whpu.GradeGpaSummary
+import com.zzupocket.app.data.whpu.GradeRowDedupRole
+import com.zzupocket.app.data.whpu.ResolvedGradeRow
 import com.zzupocket.app.data.whpu.WhpuAcademicException
 import com.zzupocket.app.data.whpu.WhpuAccountId
 import com.zzupocket.app.data.whpu.WhpuCalendar
-import com.zzupocket.app.data.whpu.WhpuGrade
 import com.zzupocket.app.data.whpu.WhpuGradeGpaCalculator
 import com.zzupocket.app.data.whpu.WhpuQuery
 import com.zzupocket.app.data.whpu.WhpuWebPolicy
@@ -115,16 +116,18 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     var showExportDialog by remember { mutableStateOf(false) }
     val dateFormat = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(WhpuCalendar.zone) }
 
-    val effectiveAllTerms = gpaAllTerms || (snapshot == null && allCached.isNotEmpty())
-    val gpaSnapshots = remember(effectiveAllTerms, snapshot, allCached) {
-        if (effectiveAllTerms) allCached else listOfNotNull(snapshot)
+    val nonEmptyCachedCount = remember(allCached) { allCached.count { it.grades.isNotEmpty() } }
+    val effectiveAllTerms = gpaAllTerms || (snapshot == null && nonEmptyCachedCount > 0)
+    val allTermsSummary = remember(allCached, gradeFilter) {
+        WhpuGradeGpaCalculator.calculate(allCached, gradeFilter)
     }
-    val gpaSummary = remember(gpaSnapshots, gradeFilter) {
-        WhpuGradeGpaCalculator.calculate(gpaSnapshots, gradeFilter)
+    val currentTermSummary = remember(snapshot, allCached, gradeFilter) {
+        WhpuGradeGpaCalculator.calculateForTerm(snapshot, allCached, gradeFilter)
     }
-    val visibleGrades = remember(snapshot, gradeFilter, selection.loaded) {
+    val gpaSummary = if (effectiveAllTerms) allTermsSummary else currentTermSummary
+    val visibleRows = remember(currentTermSummary, selection.loaded) {
         if (!selection.loaded) emptyList()
-        else snapshot?.grades.orEmpty().filter { WhpuGradeGpaCalculator.matchesFilter(it, gradeFilter) }
+        else currentTermSummary.terms.firstOrNull()?.rows.orEmpty()
     }
 
     fun refresh(replace: Boolean = false, legacyAccount: WhpuAccountId? = null) {
@@ -206,7 +209,7 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                         )
                     }
                     IconButton(
-                        enabled = !busy && allCached.isNotEmpty(),
+                        enabled = !busy && nonEmptyCachedCount > 0,
                         onClick = { showExportDialog = true },
                     ) {
                         Icon(Icons.Rounded.IosShare, contentDescription = "导出总汇")
@@ -229,7 +232,7 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                         summary = gpaSummary,
                         allTermsSelected = effectiveAllTerms,
                         hasCurrentSnapshot = snapshot != null,
-                        cachedTermCount = allCached.size,
+                        cachedTermCount = nonEmptyCachedCount,
                         filter = gradeFilter,
                         onSelectScope = { gpaAllTerms = it },
                         onSelectFilter = { gradeFilter = it },
@@ -304,9 +307,9 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                     )
                 } else {
                     val countText = if (gradeFilter == GradeFilter.ALL) {
-                        "本学期成绩 · ${snapshot.grades.size} 门"
+                        "本学期成绩 · ${snapshot.grades.size} 条"
                     } else {
-                        "本学期成绩 · ${gradeFilter.label} · ${visibleGrades.size}/${snapshot.grades.size} 门"
+                        "本学期成绩 · ${gradeFilter.label} · ${visibleRows.size}/${snapshot.grades.size} 条"
                     }
                     SectionHeader(
                         title = countText,
@@ -324,7 +327,7 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                             title = "本学期暂无成绩",
                             description = "学校本次查询返回本学期还没有已公布的课程成绩。",
                         )
-                    } else if (visibleGrades.isEmpty()) {
+                    } else if (visibleRows.isEmpty()) {
                         EmptyStateCard(
                             icon = Icons.Rounded.Assessment,
                             title = "该筛选口径下暂无课程",
@@ -335,26 +338,26 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
             }
 
             itemsIndexed(
-                items = visibleGrades,
-                key = { idx, g -> "${g.courseCode ?: g.courseName}:$idx" },
-            ) { _, grade ->
-                GradeCourseCard(grade = grade)
+                items = visibleRows,
+                key = { idx, row -> "${row.grade.courseCode ?: row.grade.courseName}:${row.grade.examType.orEmpty()}:$idx" },
+            ) { _, row ->
+                GradeCourseCard(row = row)
             }
         }
     }
 }
 
 @Composable
-private fun GradeCourseCard(grade: WhpuGrade) {
+private fun GradeCourseCard(row: ResolvedGradeRow) {
+    val grade = row.grade
     val dark = LocalIsDarkTheme.current
     val scoreText = grade.grade ?: "未公布"
-    val numericScore = remember(scoreText) { scoreText.toDoubleOrNull() }
-    val failed = remember(numericScore, scoreText) {
-        (numericScore != null && numericScore < 60.0) || scoreText.contains("不及格") || scoreText.contains("不通过")
-    }
+    val numericScore = row.numericScore
+    val failed = row.isFailed
     val excellent = remember(numericScore, scoreText) {
         (numericScore != null && numericScore >= 90.0) || scoreText.contains("优")
     }
+    val statusTag = remember(row) { row.statusBadgeLabel() }
     val badgeBg = when {
         failed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = if (dark) 0.55f else 0.85f)
         excellent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.55f else 0.85f)
@@ -364,6 +367,20 @@ private fun GradeCourseCard(grade: WhpuGrade) {
         failed -> MaterialTheme.colorScheme.onErrorContainer
         excellent -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val tagBg = when {
+        row.passedByLaterAttempt -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (dark) 0.55f else 0.85f)
+        row.dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_OVERALL_BEST ||
+            row.dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_OVERALL_BEST ->
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (dark) 0.5f else 0.8f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (dark) 0.6f else 0.9f)
+    }
+    val tagFg = when {
+        row.passedByLaterAttempt -> MaterialTheme.colorScheme.onPrimaryContainer
+        row.dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_OVERALL_BEST ||
+            row.dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_OVERALL_BEST ->
+            MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -385,6 +402,20 @@ private fun GradeCourseCard(grade: WhpuGrade) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                statusTag?.let { label ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = tagBg,
+                        contentColor = tagFg,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 val primaryMeta = buildList {
                     grade.credits?.let { add("${it} 学分") }
                     grade.courseNature?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -488,7 +519,7 @@ private fun GpaSummaryCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenExport) { Text("导出总汇") }
+                TextButton(enabled = cachedTermCount > 0, onClick = onOpenExport) { Text("导出总汇") }
             }
 
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -500,6 +531,7 @@ private fun GpaSummaryCard(
                 ) { Text("当前学期") }
                 SegmentedButton(
                     selected = allTermsSelected,
+                    enabled = cachedTermCount > 0 || allTermsSelected,
                     onClick = { onSelectScope(true) },
                     shape = SegmentedButtonDefaults.itemShape(1, 2),
                 ) { Text("全部已缓存 ($cachedTermCount)") }
@@ -572,7 +604,9 @@ private fun GpaSummaryCard(
                     add("通过学分 ${WhpuGradeGpaCalculator.formatCredits(summary.passedCredits)}")
                 }
                 if (summary.failedCourseCount > 0) add("不及格 ${summary.failedCourseCount} 门")
-                if (summary.skippedCourseCount > 0) add("跳过作废/无绩点 ${summary.skippedCourseCount} 门")
+                if (summary.passedLaterCourseCount > 0) add("其中 ${summary.passedLaterCourseCount} 门后续已通过")
+                if (summary.deduplicatedRecordCount > 0) add("已去重 ${summary.deduplicatedRecordCount} 条补考/重修记录")
+                if (summary.skippedCourseCount > 0) add("跳过作废/未出分 ${summary.skippedCourseCount} 门")
             }
             if (notes.isNotEmpty()) {
                 Text(
@@ -616,7 +650,7 @@ private fun GpaSummaryCard(
             }
 
             Text(
-                text = "优先采用教务下发学分绩点（Σ学分×绩点 ÷ Σ学分）计算，统计结果仅供参考。",
+                text = "同课程自动去重（总汇按最高有效成绩计 1 次，分学期按首修计入），未出分空学期不参与汇总；仅供参考。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
             )

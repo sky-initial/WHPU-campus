@@ -206,7 +206,7 @@ object GradeSummaryImageRenderer {
                     val meta = listOfNotNull(
                         g.courseNature?.takeIf { it.isNotBlank() },
                         g.examType?.takeIf { it.isNotBlank() && it != "正常考试" },
-                        if (row.isVoided) "已作废" else null,
+                        if (row.isVoided) "已作废" else row.statusBadgeLabel(),
                     ).joinToString(" · ")
                     if (meta.isNotBlank()) {
                         canvas.drawText(

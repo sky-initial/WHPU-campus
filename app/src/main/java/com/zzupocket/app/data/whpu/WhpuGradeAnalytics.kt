@@ -45,6 +45,21 @@ enum class GradeExportFormat(
     ),
 }
 
+enum class GradeRowDedupRole {
+    /** 正常计入（单学期与总汇均采纳） */
+    PRIMARY,
+    /** 首修首次考试：计入首修学期，总汇已被后续更高/通过成绩替代 */
+    FIRST_ATTEMPT_SUPERSEDED,
+    /** 同学期重复考试（如补考通过）：分学期不重复计入，总汇采纳 */
+    SAME_TERM_REPEAT_OVERALL_BEST,
+    /** 同学期重复考试（如未通过补考）：分学期与总汇均不重复计入 */
+    SAME_TERM_REPEAT_EXCLUDED,
+    /** 跨学期重修/后续考试：分学期不重复计入，总汇采纳 */
+    LATER_TERM_REPEAT_OVERALL_BEST,
+    /** 跨学期重修/后续考试：分学期与总汇均不重复计入 */
+    LATER_TERM_REPEAT_EXCLUDED,
+}
+
 data class ResolvedGradeRow(
     val term: WhpuTerm,
     val grade: WhpuGrade,
@@ -54,9 +69,37 @@ data class ResolvedGradeRow(
     val numericScore: Double?,
     val isVoided: Boolean,
     val isFailed: Boolean,
+    val hasPublishedGrade: Boolean = !grade.grade.isNullOrBlank(),
+    val dedupRole: GradeRowDedupRole = GradeRowDedupRole.PRIMARY,
+    val countedInTermGpa: Boolean = !isVoided && hasPublishedGrade && credits != null && credits > 0.0 && creditGradePoint != null,
+    val countedInOverallGpa: Boolean = !isVoided && hasPublishedGrade && credits != null && credits > 0.0 && creditGradePoint != null,
+    val passedByLaterAttempt: Boolean = false,
+    val laterPassExamType: String? = null,
 ) {
-    val countableForGpa: Boolean get() = !isVoided && credits != null && credits > 0.0 && creditGradePoint != null
-    val countableForScore: Boolean get() = !isVoided && credits != null && credits > 0.0 && numericScore != null
+    val countableForGpa: Boolean get() = !isVoided && hasPublishedGrade && credits != null && credits > 0.0 && creditGradePoint != null
+    val countableForScore: Boolean get() = !isVoided && hasPublishedGrade && credits != null && credits > 0.0 && numericScore != null
+    val isDuplicateInTerm: Boolean
+        get() = dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_OVERALL_BEST ||
+            dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_EXCLUDED ||
+            dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_OVERALL_BEST ||
+            dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_EXCLUDED
+    val isDuplicateInOverall: Boolean
+        get() = dedupRole == GradeRowDedupRole.FIRST_ATTEMPT_SUPERSEDED ||
+            dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_EXCLUDED ||
+            dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_EXCLUDED
+
+    fun statusBadgeLabel(): String? = when {
+        isVoided -> null
+        dedupRole == GradeRowDedupRole.PRIMARY -> null
+        dedupRole == GradeRowDedupRole.FIRST_ATTEMPT_SUPERSEDED ->
+            if (passedByLaterAttempt) "已通过（${WhpuGradeGpaCalculator.shortExamLabel(laterPassExamType)}）"
+            else "总汇已取更高成绩"
+        dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_OVERALL_BEST -> "总汇采纳 · 分学期不重复计"
+        dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_OVERALL_BEST -> "总汇采纳 · 本学期不重复计"
+        dedupRole == GradeRowDedupRole.SAME_TERM_REPEAT_EXCLUDED ||
+            dedupRole == GradeRowDedupRole.LATER_TERM_REPEAT_EXCLUDED -> "不重复计入"
+        else -> null
+    }
 }
 
 data class TermGpaSummary(
@@ -71,6 +114,8 @@ data class TermGpaSummary(
     val countedCourseCount: Int,
     val skippedCourseCount: Int,
     val failedCourseCount: Int,
+    val deduplicatedRecordCount: Int = 0,
+    val passedLaterCourseCount: Int = 0,
     val rows: List<ResolvedGradeRow>,
 )
 
@@ -84,6 +129,8 @@ data class GradeGpaSummary(
     val countedCourseCount: Int,
     val skippedCourseCount: Int,
     val failedCourseCount: Int,
+    val deduplicatedRecordCount: Int = 0,
+    val passedLaterCourseCount: Int = 0,
     val terms: List<TermGpaSummary>,
 )
 
@@ -93,12 +140,54 @@ data class GradeGpaSummary(
  * 计算口径：
  * - 优先直接使用教务系统下发的 `xfjd`（学分绩点）与 `jd`（绩点），与教务成绩单严格一致；
  * - 若个别课程未下发 `jd`/`xfjd`，按标准五分制/百分制规则自动折算兜底；
- * - 自动跳过 `cjsfzf == "是"`（作废成绩）以及学分 ≤ 0 或无有效成绩/绩点的课程，并在统计中标明跳过门数。
+ * - 自动跳过 `cjsfzf == "是"`（作废成绩）、成绩文本为空（未出分）以及学分 ≤ 0 或无有效绩点的课程；
+ * - 同一门课（优先按课程代码 `kch`，无代码时按课名）自动去重：
+ *   - 总汇统计：每门课仅计 1 次，优先采用通过/最高有效成绩；
+ *   - 分学期统计（口径 2B）：仅计入首修学期的首次考试成绩，并标注后续补考/重修已通过；后续补考/重修保留考试记录，分学期不重复计算；
+ * - 全部学期总汇自动跳过 0 门课的未出分空学期。
  */
 object WhpuGradeGpaCalculator {
 
     fun termLabel(term: WhpuTerm): String =
         "${term.year}-${term.year + 1} 第${if (term.code == "3") "一" else "二"}学期"
+
+    fun courseKey(grade: WhpuGrade): String =
+        grade.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: grade.courseName.trim()
+
+    internal fun shortExamLabel(examType: String?): String {
+        val text = examType?.trim().orEmpty()
+        return when {
+            text.contains("重修") -> "重修"
+            text.contains("补考") -> "补考"
+            text.contains("清考") -> "清考"
+            text.contains("缓考") -> "缓考"
+            else -> "后续考试"
+        }
+    }
+
+    internal fun examTypeRank(examType: String?): Int {
+        val text = examType?.trim().orEmpty()
+        if (text.isEmpty() || text.contains("正常")) return 0
+        if (text.contains("缓考")) return 1
+        if (text.contains("补考")) {
+            return when {
+                text.contains("一") || text.contains("1") -> 2
+                text.contains("二") || text.contains("2") -> 3
+                text.contains("三") || text.contains("3") -> 4
+                else -> 5
+            }
+        }
+        if (text.contains("重修")) {
+            return when {
+                text.contains("一") || text.contains("1") -> 10
+                text.contains("二") || text.contains("2") -> 11
+                text.contains("三") || text.contains("3") -> 12
+                else -> 15
+            }
+        }
+        if (text.contains("清考")) return 20
+        return 0
+    }
 
     fun matchesFilter(grade: WhpuGrade, filter: GradeFilter): Boolean {
         val nature = grade.courseNature?.trim().orEmpty()
@@ -112,23 +201,26 @@ object WhpuGradeGpaCalculator {
 
     fun resolveRow(term: WhpuTerm, grade: WhpuGrade): ResolvedGradeRow {
         val voided = grade.voided?.trim() == "是"
+        val hasPublishedGrade = !grade.grade.isNullOrBlank()
         val credits = parsePositiveDouble(grade.credits)
-        val numericScore = parseNumericScore(grade.grade)
+        val numericScore = if (hasPublishedGrade) parseNumericScore(grade.grade) else null
 
-        val officialGp = parseDouble(grade.gradePoint)
-        val officialCgp = parseDouble(grade.creditGradePoint)
+        val officialGp = if (hasPublishedGrade) parseDouble(grade.gradePoint) else null
+        val officialCgp = if (hasPublishedGrade) parseDouble(grade.creditGradePoint) else null
 
         val resolvedGp: Double? = when {
+            !hasPublishedGrade -> null
             officialGp != null -> officialGp
             officialCgp != null && credits != null && credits > 0.0 -> officialCgp / credits
             else -> fallbackGradePoint(grade.grade, numericScore)
         }
         val resolvedCgp: Double? = when {
+            !hasPublishedGrade -> null
             officialCgp != null -> officialCgp
             credits != null && resolvedGp != null -> credits * resolvedGp
             else -> null
         }
-        val failed = !voided && isFailedGrade(grade.grade, numericScore, resolvedGp)
+        val failed = !voided && hasPublishedGrade && isFailedGrade(grade.grade, numericScore, resolvedGp)
 
         return ResolvedGradeRow(
             term = term,
@@ -139,34 +231,210 @@ object WhpuGradeGpaCalculator {
             numericScore = numericScore,
             isVoided = voided,
             isFailed = failed,
+            hasPublishedGrade = hasPublishedGrade,
         )
     }
 
+    /**
+     * 汇总多学期（或全部已缓存学期）成绩。
+     * 自动跳过 0 门课的空学期，并对同一门课跨学期去重（总汇取最高有效成绩，分学期按口径 2B 计入首修首次考试）。
+     */
     fun calculate(
         snapshots: List<WhpuGradesSnapshot>,
         filter: GradeFilter = GradeFilter.ALL,
     ): GradeGpaSummary {
-        val sortedSnapshots = snapshots.sortedWith(
-            compareBy<WhpuGradesSnapshot> { it.term.year }.thenBy { if (it.term.code == "3") 1 else 2 },
-        )
-        val termSummaries = sortedSnapshots.map { snap ->
-            val filtered = snap.grades.filter { matchesFilter(it, filter) }
-            summarizeTerm(snap.term, filtered.map { resolveRow(snap.term, it) })
+        val nonEmptySorted = snapshots
+            .filter { it.grades.isNotEmpty() }
+            .sortedWith(termSnapshotComparator)
+        val resolvedByTerm = annotateDeduplication(nonEmptySorted, filter)
+        val termSummaries = nonEmptySorted.map { snap ->
+            summarizeTerm(snap.term, resolvedByTerm[snap.term].orEmpty())
         }
         val allRows = termSummaries.flatMap { it.rows }
-        val agg = summarizeRows(allRows)
+        val overallRows = allRows.filter { !it.isDuplicateInOverall }
+        val deduplicatedCount = allRows.count { it.isDuplicateInOverall }
+        val agg = summarizeRows(overallRows)
         return GradeGpaSummary(
             gpa = agg.gpa,
             weightedAverageScore = agg.weightedAvg,
             totalCredits = agg.totalCredits,
             passedCredits = agg.passedCredits,
             totalCreditGradePoints = agg.totalCgp,
-            courseCount = allRows.size,
+            courseCount = overallRows.size,
             countedCourseCount = agg.countedCount,
-            skippedCourseCount = allRows.size - agg.countedCount,
+            skippedCourseCount = overallRows.size - agg.countedCount,
             failedCourseCount = agg.failedCount,
+            deduplicatedRecordCount = deduplicatedCount,
+            passedLaterCourseCount = 0,
             terms = termSummaries,
         )
+    }
+
+    /**
+     * 计算指定单个学期的展示与统计结果（结合全部已缓存学期识别跨学期重修/补考关系，口径 2B）。
+     * 若目标学期为 0 门课的空学期，保留该空学期的展示（GPA 为 null，学分为 0）。
+     */
+    fun calculateForTerm(
+        target: WhpuGradesSnapshot?,
+        allSnapshots: List<WhpuGradesSnapshot>,
+        filter: GradeFilter = GradeFilter.ALL,
+    ): GradeGpaSummary {
+        if (target == null) {
+            return GradeGpaSummary(
+                gpa = null,
+                weightedAverageScore = null,
+                totalCredits = 0.0,
+                passedCredits = 0.0,
+                totalCreditGradePoints = 0.0,
+                courseCount = 0,
+                countedCourseCount = 0,
+                skippedCourseCount = 0,
+                failedCourseCount = 0,
+                deduplicatedRecordCount = 0,
+                passedLaterCourseCount = 0,
+                terms = emptyList(),
+            )
+        }
+        if (target.grades.isEmpty()) {
+            val emptyTerm = summarizeTerm(target.term, emptyList())
+            return GradeGpaSummary(
+                gpa = null,
+                weightedAverageScore = null,
+                totalCredits = 0.0,
+                passedCredits = 0.0,
+                totalCreditGradePoints = 0.0,
+                courseCount = 0,
+                countedCourseCount = 0,
+                skippedCourseCount = 0,
+                failedCourseCount = 0,
+                deduplicatedRecordCount = 0,
+                passedLaterCourseCount = 0,
+                terms = listOf(emptyTerm),
+            )
+        }
+        val mergedContext = (allSnapshots.filter { it.term != target.term } + target)
+            .filter { it.grades.isNotEmpty() }
+            .sortedWith(termSnapshotComparator)
+        val resolvedByTerm = annotateDeduplication(mergedContext, filter)
+        val termSummary = summarizeTerm(target.term, resolvedByTerm[target.term].orEmpty())
+        return GradeGpaSummary(
+            gpa = termSummary.gpa,
+            weightedAverageScore = termSummary.weightedAverageScore,
+            totalCredits = termSummary.totalCredits,
+            passedCredits = termSummary.passedCredits,
+            totalCreditGradePoints = termSummary.totalCreditGradePoints,
+            courseCount = termSummary.courseCount,
+            countedCourseCount = termSummary.countedCourseCount,
+            skippedCourseCount = termSummary.skippedCourseCount,
+            failedCourseCount = termSummary.failedCourseCount,
+            deduplicatedRecordCount = termSummary.deduplicatedRecordCount,
+            passedLaterCourseCount = termSummary.passedLaterCourseCount,
+            terms = listOf(termSummary),
+        )
+    }
+
+    private val termSnapshotComparator =
+        compareBy<WhpuGradesSnapshot> { it.term.year }.thenBy { if (it.term.code == "3") 1 else 2 }
+
+    private data class IndexedRow(
+        val termOrder: Int,
+        val rowIndex: Int,
+        val row: ResolvedGradeRow,
+    )
+
+    private fun annotateDeduplication(
+        sortedSnapshots: List<WhpuGradesSnapshot>,
+        filter: GradeFilter,
+    ): Map<WhpuTerm, List<ResolvedGradeRow>> {
+        val rawByTerm = LinkedHashMap<WhpuTerm, MutableList<ResolvedGradeRow>>(sortedSnapshots.size)
+        val eligibleGroups = LinkedHashMap<String, MutableList<IndexedRow>>()
+
+        sortedSnapshots.forEachIndexed { termOrder, snap ->
+            val filteredRows = snap.grades
+                .filter { matchesFilter(it, filter) }
+                .map { resolveRow(snap.term, it) }
+                .toMutableList()
+            rawByTerm[snap.term] = filteredRows
+            filteredRows.forEachIndexed { rowIndex, row ->
+                if (!row.isVoided && row.hasPublishedGrade) {
+                    val key = courseKey(row.grade)
+                    eligibleGroups.getOrPut(key) { mutableListOf() }
+                        .add(IndexedRow(termOrder, rowIndex, row))
+                }
+            }
+        }
+
+        for ((_, attempts) in eligibleGroups) {
+            if (attempts.size <= 1) continue
+
+            val chronological = attempts.sortedWith(
+                compareBy<IndexedRow> { it.termOrder }
+                    .thenBy { examTypeRank(it.row.grade.examType) }
+                    .thenBy { it.rowIndex },
+            )
+            // 口径 2B：首修首次考试（优先取首修学期内最早的可计入记录）
+            val firstTermOrder = chronological.first().termOrder
+            val firstTermAttempts = chronological.filter { it.termOrder == firstTermOrder }
+            val firstAttempt = firstTermAttempts.firstOrNull { it.row.countableForGpa }
+                ?: firstTermAttempts.first()
+
+            // 总汇最佳记录：从首修首次考试出发，仅在更优时替换（通过优于挂科 > 高绩点 > 高分）
+            var bestAttempt = firstAttempt
+            for (candidate in chronological) {
+                if (candidate === bestAttempt) continue
+                if (isBetterOverallAttempt(candidate.row, bestAttempt.row)) {
+                    bestAttempt = candidate
+                }
+            }
+
+            val bestPassed = !bestAttempt.row.isFailed && bestAttempt.row.countableForGpa
+            val firstPassedLater = firstAttempt.row.isFailed && bestPassed && bestAttempt !== firstAttempt
+            val passExamType = if (firstPassedLater) bestAttempt.row.grade.examType else null
+
+            for (entry in attempts) {
+                val role = when {
+                    entry === firstAttempt && entry === bestAttempt -> GradeRowDedupRole.PRIMARY
+                    entry === firstAttempt -> GradeRowDedupRole.FIRST_ATTEMPT_SUPERSEDED
+                    entry.termOrder == firstTermOrder && entry === bestAttempt ->
+                        GradeRowDedupRole.SAME_TERM_REPEAT_OVERALL_BEST
+                    entry.termOrder == firstTermOrder ->
+                        GradeRowDedupRole.SAME_TERM_REPEAT_EXCLUDED
+                    entry === bestAttempt ->
+                        GradeRowDedupRole.LATER_TERM_REPEAT_OVERALL_BEST
+                    else ->
+                        GradeRowDedupRole.LATER_TERM_REPEAT_EXCLUDED
+                }
+                val countedInTerm = (entry === firstAttempt) && entry.row.countableForGpa
+                val countedInOverall = (entry === bestAttempt) && entry.row.countableForGpa
+                val list = rawByTerm[entry.row.term] ?: continue
+                list[entry.rowIndex] = entry.row.copy(
+                    dedupRole = role,
+                    countedInTermGpa = countedInTerm,
+                    countedInOverallGpa = countedInOverall,
+                    passedByLaterAttempt = (entry === firstAttempt) && firstPassedLater,
+                    laterPassExamType = if (entry === firstAttempt) passExamType else null,
+                )
+            }
+        }
+
+        return rawByTerm
+    }
+
+    private fun isBetterOverallAttempt(candidate: ResolvedGradeRow, current: ResolvedGradeRow): Boolean {
+        if (candidate.countableForGpa != current.countableForGpa) return candidate.countableForGpa
+        if (candidate.isFailed != current.isFailed) return !candidate.isFailed
+
+        val candGp = candidate.gradePoint ?: -1.0
+        val currGp = current.gradePoint ?: -1.0
+        if (candGp > currGp + 1e-9) return true
+        if (candGp + 1e-9 < currGp) return false
+
+        // 若两次均挂科且绩点相同（通常均为 0），保留首次考试记录即可，不无谓切换
+        if (candidate.isFailed && current.isFailed) return false
+
+        val candScore = candidate.numericScore ?: -1.0
+        val currScore = current.numericScore ?: -1.0
+        return candScore > currScore + 1e-9
     }
 
     private data class Aggregate(
@@ -180,7 +448,10 @@ object WhpuGradeGpaCalculator {
     )
 
     private fun summarizeTerm(term: WhpuTerm, rows: List<ResolvedGradeRow>): TermGpaSummary {
-        val agg = summarizeRows(rows)
+        val termEligibleRows = rows.filter { !it.isDuplicateInTerm }
+        val deduplicatedCount = rows.count { it.isDuplicateInTerm }
+        val passedLaterCount = termEligibleRows.count { it.passedByLaterAttempt }
+        val agg = summarizeRows(termEligibleRows)
         return TermGpaSummary(
             term = term,
             termLabel = termLabel(term),
@@ -189,10 +460,12 @@ object WhpuGradeGpaCalculator {
             totalCredits = agg.totalCredits,
             passedCredits = agg.passedCredits,
             totalCreditGradePoints = agg.totalCgp,
-            courseCount = rows.size,
+            courseCount = termEligibleRows.size,
             countedCourseCount = agg.countedCount,
-            skippedCourseCount = rows.size - agg.countedCount,
+            skippedCourseCount = termEligibleRows.size - agg.countedCount,
             failedCourseCount = agg.failedCount,
+            deduplicatedRecordCount = deduplicatedCount,
+            passedLaterCourseCount = passedLaterCount,
             rows = rows,
         )
     }
@@ -300,6 +573,7 @@ private data class GradeExportPayload(
     val courseCount: Int,
     val countedCourseCount: Int,
     val failedCourseCount: Int,
+    val deduplicatedRecordCount: Int = 0,
     val terms: List<GradeExportTermPayload>,
 )
 
@@ -312,6 +586,7 @@ private data class GradeExportTermPayload(
     val weightedAverageScore: Double?,
     val totalCredits: Double,
     val courseCount: Int,
+    val deduplicatedRecordCount: Int = 0,
     val grades: List<WhpuGrade>,
 )
 
@@ -353,7 +628,8 @@ object WhpuGradeExporter {
                 "加权平均分,${WhpuGradeGpaCalculator.formatScore(summary.weightedAverageScore)}," +
                 "已计学分,${WhpuGradeGpaCalculator.formatCredits(summary.totalCredits)}," +
                 "通过学分,${WhpuGradeGpaCalculator.formatCredits(summary.passedCredits)}," +
-                "课程总数,${summary.courseCount},计入GPA门数,${summary.countedCourseCount},不及格门数,${summary.failedCourseCount}",
+                "课程总数,${summary.courseCount},计入GPA门数,${summary.countedCourseCount}," +
+                "不及格门数,${summary.failedCourseCount},去重条数,${summary.deduplicatedRecordCount}",
         )
         sb.appendLine()
         if (summary.terms.size > 1) {
@@ -373,10 +649,14 @@ object WhpuGradeExporter {
             }
             sb.appendLine()
         }
-        sb.appendLine("学期,课程名称,课程代码,成绩,学分,绩点,学分绩点,课程性质,成绩性质,考核方式,备注,作废")
+        sb.appendLine("学期,课程名称,课程代码,成绩,学分,绩点,学分绩点,课程性质,成绩性质,考核方式,备注,作废,统计说明")
         summary.terms.forEach { term ->
             term.rows.forEach { row ->
                 val g = row.grade
+                val statusNote = when {
+                    row.isVoided -> "已作废"
+                    else -> row.statusBadgeLabel().orEmpty()
+                }
                 sb.appendLine(
                     listOf(
                         term.termLabel,
@@ -391,6 +671,7 @@ object WhpuGradeExporter {
                         g.assessment.orEmpty(),
                         g.remark.orEmpty(),
                         g.voided.orEmpty(),
+                        statusNote,
                     ).joinToString(",") { csvCell(it) },
                 )
             }
@@ -412,11 +693,16 @@ object WhpuGradeExporter {
             "平均学分绩点（GPA）：${WhpuGradeGpaCalculator.formatGpa(summary.gpa, 4)}" +
                 "  |  加权平均分：${WhpuGradeGpaCalculator.formatScore(summary.weightedAverageScore)}",
         )
+        val extraSummary = buildList {
+            if (summary.failedCourseCount > 0) add("不及格 ${summary.failedCourseCount} 门")
+            if (summary.passedLaterCourseCount > 0) add("其中 ${summary.passedLaterCourseCount} 门后续已通过")
+            if (summary.deduplicatedRecordCount > 0) add("已去重 ${summary.deduplicatedRecordCount} 条补考/重修")
+        }.joinToString("，")
         sb.appendLine(
             "已计学分：${WhpuGradeGpaCalculator.formatCredits(summary.totalCredits)}" +
                 "（通过 ${WhpuGradeGpaCalculator.formatCredits(summary.passedCredits)}）" +
                 "  |  共 ${summary.courseCount} 门（计入 ${summary.countedCourseCount} 门" +
-                (if (summary.failedCourseCount > 0) "，不及格 ${summary.failedCourseCount} 门" else "") + "）",
+                (if (extraSummary.isNotEmpty()) "，$extraSummary" else "") + "）",
         )
         summary.terms.forEach { term ->
             sb.appendLine()
@@ -432,9 +718,12 @@ object WhpuGradeExporter {
                     val g = row.grade
                     val gp = g.gradePoint ?: row.gradePoint?.let { WhpuGradeGpaCalculator.formatGpa(it, 2) } ?: "—"
                     val nature = g.courseNature?.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
-                    val voidMark = if (row.isVoided) "（已作废）" else ""
+                    val statusMark = when {
+                        row.isVoided -> "（已作废）"
+                        else -> row.statusBadgeLabel()?.let { "（$it）" }.orEmpty()
+                    }
                     sb.appendLine(
-                        "  ${idx + 1}. ${g.courseName}$nature$voidMark  " +
+                        "  ${idx + 1}. ${g.courseName}$nature$statusMark  " +
                             "成绩：${g.grade ?: "—"}  学分：${g.credits ?: "—"}  绩点：$gp",
                     )
                 }
@@ -461,6 +750,7 @@ object WhpuGradeExporter {
             courseCount = summary.courseCount,
             countedCourseCount = summary.countedCourseCount,
             failedCourseCount = summary.failedCourseCount,
+            deduplicatedRecordCount = summary.deduplicatedRecordCount,
             terms = summary.terms.map { t ->
                 GradeExportTermPayload(
                     termLabel = t.termLabel,
@@ -470,6 +760,7 @@ object WhpuGradeExporter {
                     weightedAverageScore = t.weightedAverageScore,
                     totalCredits = t.totalCredits,
                     courseCount = t.courseCount,
+                    deduplicatedRecordCount = t.deduplicatedRecordCount,
                     grades = t.rows.map { it.grade },
                 )
             },
