@@ -1,11 +1,11 @@
 {
-  "version": "1.1.2",
-  "notes": "• 修复成绩 GPA 补考与重修重复计算：同一门课按课程代码自动去重，总汇仅计 1 次最高有效成绩（不再叠加挂科/补考/重修学分分母）；分学期统计按首修首次考试计入并标注「已通过（重修/补考）」，后续补考与跨学期重修保留考试记录但分学期不重复计算。\n• 优化未出分空学期与占位成绩处理：「全部已缓存」总汇与导出自动跳过 0 门课的未出分学期，成绩文本为空时强制不参与加权；当前未出分学期仍保持空态展示。\n• 精简内置网页顶栏遮挡：校园卡、宿舍电费、座位预约将「重试 / 返回入口 / 浏览器打开 / 使用说明」收拢至顶部导航栏，仅在进入虚拟校园卡页或出错时显示单行操作条；学校登录页同步收拢「同步操作」至顶栏并改用紧凑入口切换条，大幅释放网页可视高度。\n• 手动添加/编辑考试升级为全滚轮选择：日期改为「年/月/日」三列滚轮，开始与结束时间改为 1 分钟精度「时/分」滚轮（支持实时时长、开始时间晚于结束时自动顺延 2 小时及常用考试时段快捷预设）。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.1.2",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.1.2/WHPU-Pocket-1.1.2.apk",
-  "apkName": "WHPU-Pocket-1.1.2.apk",
-  "apkSizeBytes": 6649928,
-  "apkSha256": "EE33F93AC4B32B7FB1250278924E594644C43843CCB7915E8C2562784E3358DF",
+  "version": "1.2.0",
+  "notes": "• 新增「学费缴纳」模块（「校园」Tab 快捷工具区进入）：接入校园统一支付平台，原生查看当前待缴总额、按学年分组的待缴明细（支持展开查看应收、实交、减免、缓缴与欠费），并支持离线缓存保留。\n• 新增缴费历史与电子收费单查询：查看历次网上缴费订单与财务收费单，点击单笔可展开完整收费项目明细及电子票据状态。\n• 新增应用内电子发票预览与打印：兼容图片票据、PDF 与 PdfViewer 内嵌票据，支持手势缩放预览、调起 Android 系统打印服务、另存文件及分享；待申请开票记录可直达官方页申请。\n• 接入官方原网页微信缴费：融合门户跳转自动升级 HTTPS 443，支持自动交接缴费会话与拉起微信支付，并新增 Ionic 视口塌陷修复。\n• 新增「校园」Tab 单次待缴提醒：存在待缴学费时仅在「校园」Tab 内提示一次，关闭或查看后不再重复打扰。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.2.0",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.2.0/WHPU-Pocket-1.2.0.apk",
+  "apkName": "WHPU-Pocket-1.2.0.apk",
+  "apkSizeBytes": 6781048,
+  "apkSha256": "FAF416F54CA875788861B8018A48EF9684E01F219E95B21C2BAA8D5AC6BABB58",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
