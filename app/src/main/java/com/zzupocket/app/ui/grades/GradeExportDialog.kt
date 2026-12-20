@@ -63,8 +63,9 @@ fun GradeExportDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val nonEmptySnapshots = remember(allSnapshots) { allSnapshots.filter { it.grades.isNotEmpty() } }
     var useAllTerms by remember {
-        mutableStateOf(if (currentSnapshot == null) true else initialAllTerms)
+        mutableStateOf(if (currentSnapshot == null || currentSnapshot.grades.isEmpty()) true else initialAllTerms)
     }
     var filter by remember { mutableStateOf(initialFilter) }
     var format by remember { mutableStateOf(GradeExportFormat.CSV) }
@@ -72,18 +73,19 @@ fun GradeExportDialog(
     var resultMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val selectedSnapshots = remember(useAllTerms, currentSnapshot, allSnapshots) {
-        if (useAllTerms) allSnapshots else listOfNotNull(currentSnapshot)
-    }
-    val scopeLabel = remember(useAllTerms, currentSnapshot, allSnapshots) {
+    val scopeLabel = remember(useAllTerms, currentSnapshot, nonEmptySnapshots) {
         if (useAllTerms) {
-            "全部已缓存学期（共 ${allSnapshots.size} 个学期）"
+            "全部已缓存学期（共 ${nonEmptySnapshots.size} 个学期）"
         } else {
             currentSnapshot?.let { WhpuGradeGpaCalculator.termLabel(it.term) } ?: "当前学期"
         }
     }
-    val summary = remember(selectedSnapshots, filter) {
-        WhpuGradeGpaCalculator.calculate(selectedSnapshots, filter)
+    val summary = remember(useAllTerms, currentSnapshot, allSnapshots, filter) {
+        if (useAllTerms) {
+            WhpuGradeGpaCalculator.calculate(allSnapshots, filter)
+        } else {
+            WhpuGradeGpaCalculator.calculateForTerm(currentSnapshot, allSnapshots, filter)
+        }
     }
 
     val saveLauncher = rememberLauncherForActivityResult(
@@ -133,9 +135,9 @@ fun GradeExportDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (allSnapshots.isEmpty()) {
+                if (nonEmptySnapshots.isEmpty()) {
                     Text(
-                        text = "本机暂无已缓存的成绩数据。请先刷新至少一个学期的成绩。",
+                        text = "本机暂无已出分的成绩数据。请先刷新至少一个有成绩的学期。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
@@ -143,7 +145,7 @@ fun GradeExportDialog(
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = !useAllTerms,
-                            enabled = currentSnapshot != null && !busy,
+                            enabled = currentSnapshot != null && currentSnapshot.grades.isNotEmpty() && !busy,
                             onClick = { useAllTerms = false; resultMessage = null; errorMessage = null },
                             shape = SegmentedButtonDefaults.itemShape(0, 2),
                         ) { Text("当前学期") }
@@ -152,7 +154,7 @@ fun GradeExportDialog(
                             enabled = !busy,
                             onClick = { useAllTerms = true; resultMessage = null; errorMessage = null },
                             shape = SegmentedButtonDefaults.itemShape(1, 2),
-                        ) { Text("全部已缓存 (${allSnapshots.size})") }
+                        ) { Text("全部已缓存 (${nonEmptySnapshots.size})") }
                     }
 
                     Text("课程筛选口径", style = MaterialTheme.typography.labelLarge)
@@ -184,8 +186,13 @@ fun GradeExportDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
+                            val dedupHint = if (summary.deduplicatedRecordCount > 0) {
+                                "，已去重 ${summary.deduplicatedRecordCount} 条补考/重修"
+                            } else {
+                                ""
+                            }
                             Text(
-                                text = "共 ${summary.terms.size} 个学期、${summary.courseCount} 门课程（计入 GPA ${summary.countedCourseCount} 门）",
+                                text = "共 ${summary.terms.size} 个学期、${summary.courseCount} 门课程（计入 GPA ${summary.countedCourseCount} 门$dedupHint）",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
@@ -229,7 +236,7 @@ fun GradeExportDialog(
             }
         },
         confirmButton = {
-            if (allSnapshots.isNotEmpty()) {
+            if (nonEmptySnapshots.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(
                         enabled = !busy && summary.courseCount > 0,
