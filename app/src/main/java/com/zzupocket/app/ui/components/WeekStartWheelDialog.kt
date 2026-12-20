@@ -8,10 +8,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.util.Locale
 
 @Composable
 fun WeekStartWheelDialog(
@@ -60,22 +62,36 @@ fun WeekStartWheelDialog(
 }
 
 @Composable
-internal fun NumberWheel(label: String, value: Int, min: Int, max: Int, modifier: Modifier,
-    enabled: Boolean, onChange: (Int) -> Unit) {
+internal fun NumberWheel(
+    label: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    modifier: Modifier,
+    enabled: Boolean,
+    twoDigits: Boolean = false,
+    wrap: Boolean = false,
+    height: Dp = 148.dp,
+    onChange: (Int) -> Unit,
+) {
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         AndroidView(
-            modifier = Modifier.fillMaxWidth().height(148.dp),
+            modifier = Modifier.fillMaxWidth().height(height),
             factory = { context -> NumberPicker(context).apply {
                 descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS
             } },
             update = { picker ->
                 picker.setOnValueChangedListener(null)
+                picker.displayedValues = null
                 picker.minValue = min
                 picker.maxValue = max
-                picker.value = value
-                picker.wrapSelectorWheel = false
+                picker.value = value.coerceIn(min, max)
+                if (twoDigits) {
+                    picker.displayedValues = Array(max - min + 1) { String.format(Locale.US, "%02d", min + it) }
+                }
+                picker.wrapSelectorWheel = wrap
                 picker.isEnabled = enabled
                 picker.contentDescription = label
                 picker.setTextColor(textColor)
