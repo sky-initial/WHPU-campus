@@ -2,6 +2,12 @@ package com.zzupocket.app.ui.exams
 
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,8 +29,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Refresh
@@ -41,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +79,7 @@ import com.zzupocket.app.ui.components.AppTopBar
 import com.zzupocket.app.ui.components.EmptyStateCard
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
+import com.zzupocket.app.ui.components.NumberWheel
 import com.zzupocket.app.ui.components.SectionHeader
 import com.zzupocket.app.ui.components.SharedKeys
 import com.zzupocket.app.ui.components.StatusPill
@@ -87,6 +98,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -499,6 +511,22 @@ private fun ExamItemCard(
     }
 }
 
+private enum class ExamWheelSection {
+    DATE,
+    START,
+    END,
+}
+
+private val EXAM_TIME_PRESETS = listOf(
+    "08:30-10:30" to (LocalTime.of(8, 30) to LocalTime.of(10, 30)),
+    "09:00-11:00" to (LocalTime.of(9, 0) to LocalTime.of(11, 0)),
+    "14:00-16:00" to (LocalTime.of(14, 0) to LocalTime.of(16, 0)),
+    "14:30-16:30" to (LocalTime.of(14, 30) to LocalTime.of(16, 30)),
+    "19:00-21:00" to (LocalTime.of(19, 0) to LocalTime.of(21, 0)),
+)
+
+private val WEEKDAY_CN = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ManualExamEditorDialog(
@@ -517,13 +545,18 @@ private fun ManualExamEditorDialog(
     val parsedInitial = remember(initial) { WhpuExamAgenda.parseTime(initial?.timeText) }
     val today = remember { WhpuCalendar.today() }
     var courseName by remember(initial) { mutableStateOf(initial?.courseName.orEmpty()) }
-    var dateText by remember(initial) { mutableStateOf((parsedInitial?.date ?: today).toString()) }
-    var startText by remember(initial) { mutableStateOf(parsedInitial?.start?.toString() ?: "09:00") }
-    var endText by remember(initial) { mutableStateOf(parsedInitial?.end?.toString() ?: "11:00") }
+    var selectedDate by remember(initial) { mutableStateOf(parsedInitial?.date ?: today) }
+    var startTime by remember(initial) { mutableStateOf(parsedInitial?.start ?: LocalTime.of(9, 0)) }
+    var endTime by remember(initial) { mutableStateOf(parsedInitial?.end ?: LocalTime.of(11, 0)) }
+    var activeWheel by remember(initial) { mutableStateOf<ExamWheelSection?>(null) }
     var location by remember(initial) { mutableStateOf(initial?.location.orEmpty()) }
     var campus by remember(initial) { mutableStateOf(initial?.campus.orEmpty()) }
     var remark by remember(initial) { mutableStateOf(initial?.remark.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val minYear = (today.year - 2).coerceAtLeast(2000)
+    val maxYear = (today.year + 5).coerceAtMost(2199)
+    val durationLabel = remember(startTime, endTime) { formatExamDuration(startTime, endTime) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -543,37 +576,204 @@ private fun ManualExamEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = dateText,
-                    onValueChange = { dateText = it.trim(); error = null },
-                    label = { Text("考试日期 (YYYY-MM-DD) *") },
-                    placeholder = { Text("如：2026-12-25") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+
+                // 考试日期（点击展开 年/月/日 滚轮）
+                WheelSelectorCard(
+                    label = "考试日期 *",
+                    value = "$selectedDate · ${WEEKDAY_CN[selectedDate.dayOfWeek.value - 1]}",
+                    expanded = activeWheel == ExamWheelSection.DATE,
+                    leadingIcon = Icons.Rounded.CalendarMonth,
+                    onClick = {
+                        activeWheel = if (activeWheel == ExamWheelSection.DATE) null else ExamWheelSection.DATE
+                        error = null
+                    },
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("今天" to today, "明天" to today.plusDays(1), "一周后" to today.plusDays(7)).forEach { (label, d) ->
-                        AssistChip(onClick = { dateText = d.toString(); error = null }, label = { Text(label) })
+                AnimatedVisibility(
+                    visible = activeWheel == ExamWheelSection.DATE,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            NumberWheel(
+                                label = "年",
+                                value = selectedDate.year,
+                                min = minYear,
+                                max = maxYear,
+                                modifier = Modifier.weight(1.2f),
+                                enabled = true,
+                                height = 124.dp,
+                            ) {
+                                selectedDate = selectedDate.withYear(it)
+                                error = null
+                            }
+                            NumberWheel(
+                                label = "月",
+                                value = selectedDate.monthValue,
+                                min = 1,
+                                max = 12,
+                                modifier = Modifier.weight(1f),
+                                enabled = true,
+                                twoDigits = true,
+                                wrap = true,
+                                height = 124.dp,
+                            ) {
+                                selectedDate = selectedDate.withMonth(it)
+                                error = null
+                            }
+                            NumberWheel(
+                                label = "日",
+                                value = selectedDate.dayOfMonth,
+                                min = 1,
+                                max = selectedDate.lengthOfMonth(),
+                                modifier = Modifier.weight(1f),
+                                enabled = true,
+                                twoDigits = true,
+                                wrap = true,
+                                height = 124.dp,
+                            ) {
+                                selectedDate = selectedDate.withDayOfMonth(it)
+                                error = null
+                            }
+                        }
                     }
                 }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("今天" to today, "明天" to today.plusDays(1), "一周后" to today.plusDays(7)).forEach { (label, d) ->
+                        AssistChip(onClick = { selectedDate = d; error = null }, label = { Text(label) })
+                    }
+                }
+
+                // 开始 / 结束时间（点击分别展开 1 分钟精度 时/分 滚轮）
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = startText,
-                        onValueChange = { startText = it.trim(); error = null },
-                        label = { Text("开始时间 *") },
-                        placeholder = { Text("09:00") },
-                        singleLine = true,
+                    WheelSelectorCard(
+                        label = "开始时间 *",
+                        value = formatClock(startTime),
+                        expanded = activeWheel == ExamWheelSection.START,
+                        leadingIcon = Icons.Rounded.Schedule,
                         modifier = Modifier.weight(1f),
+                        onClick = {
+                            activeWheel = if (activeWheel == ExamWheelSection.START) null else ExamWheelSection.START
+                            error = null
+                        },
                     )
-                    OutlinedTextField(
-                        value = endText,
-                        onValueChange = { endText = it.trim(); error = null },
-                        label = { Text("结束时间 *") },
-                        placeholder = { Text("11:00") },
-                        singleLine = true,
+                    WheelSelectorCard(
+                        label = "结束时间 *",
+                        value = formatClock(endTime),
+                        expanded = activeWheel == ExamWheelSection.END,
+                        leadingIcon = Icons.Rounded.Schedule,
                         modifier = Modifier.weight(1f),
+                        onClick = {
+                            activeWheel = if (activeWheel == ExamWheelSection.END) null else ExamWheelSection.END
+                            error = null
+                        },
                     )
                 }
+                Text(
+                    text = durationLabel ?: "结束时间需晚于开始时间",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = if (durationLabel != null) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
+                AnimatedVisibility(
+                    visible = activeWheel == ExamWheelSection.START || activeWheel == ExamWheelSection.END,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    val editingStart = activeWheel == ExamWheelSection.START
+                    val current = if (editingStart) startTime else endTime
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = if (editingStart) "滑动选择开始时间" else "滑动选择结束时间",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                NumberWheel(
+                                    label = "时",
+                                    value = current.hour,
+                                    min = 0,
+                                    max = 23,
+                                    modifier = Modifier.weight(1f),
+                                    enabled = true,
+                                    twoDigits = true,
+                                    wrap = true,
+                                    height = 124.dp,
+                                ) { newHour ->
+                                    val updated = LocalTime.of(newHour, current.minute)
+                                    if (editingStart) {
+                                        startTime = updated
+                                        endTime = adjustExamEndTime(updated, endTime)
+                                    } else {
+                                        endTime = updated
+                                    }
+                                    error = null
+                                }
+                                NumberWheel(
+                                    label = "分",
+                                    value = current.minute,
+                                    min = 0,
+                                    max = 59,
+                                    modifier = Modifier.weight(1f),
+                                    enabled = true,
+                                    twoDigits = true,
+                                    wrap = true,
+                                    height = 124.dp,
+                                ) { newMinute ->
+                                    val updated = LocalTime.of(current.hour, newMinute)
+                                    if (editingStart) {
+                                        startTime = updated
+                                        endTime = adjustExamEndTime(updated, endTime)
+                                    } else {
+                                        endTime = updated
+                                    }
+                                    error = null
+                                }
+                            }
+                        }
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    EXAM_TIME_PRESETS.forEach { (label, pair) ->
+                        AssistChip(
+                            onClick = {
+                                startTime = pair.first
+                                endTime = pair.second
+                                error = null
+                            },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall.tabular()) },
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = location,
                     onValueChange = { location = it },
@@ -609,26 +809,97 @@ private fun ManualExamEditorDialog(
         confirmButton = {
             Button(onClick = {
                 val cleanName = courseName.trim()
-                val parsedDate = runCatching { LocalDate.parse(dateText.trim()) }.getOrNull()
-                val parsedStart = parseClock(startText)
-                val parsedEnd = parseClock(endText)
                 when {
                     cleanName.isEmpty() -> error = "请输入考试科目或名称。"
-                    parsedDate == null -> error = "日期格式不正确，请使用 YYYY-MM-DD（如 2026-12-25）。"
-                    parsedStart == null || parsedEnd == null -> error = "时间格式不正确，请使用 HH:mm（如 09:00）。"
-                    parsedEnd <= parsedStart -> error = "结束时间必须晚于开始时间。"
-                    else -> onSave(cleanName, parsedDate, parsedStart, parsedEnd, location, campus, remark)
+                    endTime <= startTime -> error = "结束时间必须晚于开始时间。"
+                    else -> onSave(cleanName, selectedDate, startTime, endTime, location, campus, remark)
                 }
             }) { Text("保存") }
         },
     )
 }
 
-private fun parseClock(raw: String): LocalTime? {
-    val normalized = raw.trim().replace('：', ':')
-    val parts = normalized.split(':')
-    if (parts.size != 2) return null
-    val h = parts[0].toIntOrNull() ?: return null
-    val m = parts[1].toIntOrNull() ?: return null
-    return runCatching { LocalTime.of(h, m) }.getOrNull()
+@Composable
+private fun WheelSelectorCard(
+    label: String,
+    value: String,
+    expanded: Boolean,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (expanded) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+private fun formatClock(time: LocalTime): String =
+    String.format(Locale.US, "%02d:%02d", time.hour, time.minute)
+
+internal fun adjustExamEndTime(newStart: LocalTime, currentEnd: LocalTime): LocalTime {
+    if (currentEnd > newStart) return currentEnd
+    val startMin = newStart.hour * 60 + newStart.minute
+    val targetMin = (startMin + 120).coerceAtMost(23 * 60 + 59)
+    return if (targetMin > startMin) LocalTime.of(targetMin / 60, targetMin % 60) else currentEnd
+}
+
+internal fun formatExamDuration(start: LocalTime, end: LocalTime): String? {
+    val minutes = ChronoUnit.MINUTES.between(start, end)
+    if (minutes <= 0) return null
+    val h = minutes / 60
+    val m = minutes % 60
+    return when {
+        h > 0 && m > 0 -> "时长：${h} 小时 ${m} 分钟"
+        h > 0 -> "时长：${h} 小时"
+        else -> "时长：${m} 分钟"
+    }
 }

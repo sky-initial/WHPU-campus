@@ -14,11 +14,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.EventSeat
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalLibrary
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import com.zzupocket.app.ui.components.AppTopBar
 import com.zzupocket.app.ui.components.GlassCard
 import com.zzupocket.app.ui.components.InlineMessageBanner
@@ -322,7 +329,7 @@ class CampusWebViewModel(context: Context, val service: WhpuCampusService) : Vie
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
     onCardSaved: (() -> Unit)? = null, onElectricitySignedIn: (() -> Unit)? = null) {
@@ -331,6 +338,9 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
         initializer { CampusWebViewModel(context, service) }
     })
     var browserError by remember { mutableStateOf<String?>(null) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
+    val supportsHandoff = onCardSaved != null || onElectricitySignedIn != null
     LaunchedEffect(model.cardSaved) {
         if (model.cardSaved) { model.consumeCardSaved(); (onCardSaved ?: onElectricitySignedIn)?.invoke() }
     }
@@ -338,36 +348,196 @@ fun CampusServiceScreen(service: WhpuCampusService, onBack: () -> Unit,
     DisposableEffect(model, context) {
         onDispose { model.detach(context) }
     }
+    if (showHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showHelpDialog = false },
+            title = { Text("${service.title}说明") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(service.instruction, style = MaterialTheme.typography.bodyMedium)
+                    if (supportsHandoff) {
+                        Text(
+                            text = if (onElectricitySignedIn != null) {
+                                "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条直接返回电费。"
+                            } else {
+                                "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点击顶部提示条手动同步余额与账单。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHelpDialog = false }) { Text("知道了") } },
+        )
+    }
+    val topSubtitle = when {
+        model.sessionCaptured -> "已自动保存登录态，可直接返回"
+        model.cardReady && onElectricitySignedIn != null -> "已进入虚拟校园卡，可返回电费"
+        model.cardReady && onCardSaved != null -> "已进入虚拟校园卡，可同步余额"
+        supportsHandoff -> "在门户选择“虚拟卡”后自动保存登录态"
+        else -> null
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { AppTopBar(title = service.title, onBack = onBack) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = service.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        topSubtitle?.let { hint ->
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (model.sessionCaptured) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = model::retry) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "重试")
+                    }
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作")
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("返回入口") },
+                                leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    model.home()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("在浏览器打开") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    browserError = openCampusBrowser(context, service.entry)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("使用说明") },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showHelpDialog = true
+                                },
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                Text(service.instruction, style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onCardSaved != null) Button(onClick = model::syncCard, enabled = model.cardReady && !model.cardSyncing) {
-                        Text(if (model.cardSyncing) "正在同步…" else "同步余额与账单")
+            (browserError ?: model.error ?: model.cardMessage)?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                browserError = null
+                                model.retry()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("重试") }
                     }
-                    if (onElectricitySignedIn != null) Button(onClick = model::signInElectricity, enabled = model.cardReady && !model.cardSyncing) {
-                        Text(if (model.cardSyncing) "正在验证…" else "完成登录，返回电费")
+                }
+            }
+            if (supportsHandoff && model.cardReady) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (model.sessionCaptured) {
+                                "登录态已保存，可直接返回或点右侧同步"
+                            } else {
+                                "已进入虚拟校园卡"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onCardSaved != null) {
+                            Button(
+                                onClick = model::syncCard,
+                                enabled = !model.cardSyncing,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text(
+                                    text = if (model.cardSyncing) "正在同步…" else "同步余额与账单",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                        if (onElectricitySignedIn != null) {
+                            Button(
+                                onClick = model::signInElectricity,
+                                enabled = !model.cardSyncing,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text(
+                                    text = if (model.cardSyncing) "正在验证…" else "完成登录，返回电费",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = model::home) { Text("返回入口") }
-                    TextButton(onClick = model::retry) { Text("重试") }
-                    TextButton(onClick = { browserError = openCampusBrowser(context, service.entry) }) { Text("在浏览器打开") }
                 }
-                (browserError ?: model.error ?: model.cardMessage)?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                if ((onCardSaved != null || onElectricitySignedIn != null) && model.cardMessage == null) Text(
-                    when {
-                        model.sessionCaptured -> "已自动保存校园卡登录态，可直接返回刷新（或继续在此充值）。"
-                        onElectricitySignedIn != null -> "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点上方按钮直接返回。"
-                        else -> "登录门户后选择“虚拟校园卡”，进入后会自动保存登录态，也可点上方按钮同步。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (model.sessionCaptured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = {

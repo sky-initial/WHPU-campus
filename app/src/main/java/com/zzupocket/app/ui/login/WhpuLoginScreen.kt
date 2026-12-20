@@ -8,14 +8,23 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
-import com.zzupocket.app.ui.components.CollapsibleSection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.zzupocket.app.ui.components.WhpuTermSelector
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
@@ -193,10 +202,23 @@ fun WhpuLoginScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = if (signInOnly) "学校登录" else "学校登录与课表同步",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Column {
+                        Text(
+                            text = if (signInOnly) "学校登录" else "登录与课表同步",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!signInOnly) {
+                            Text(
+                                text = "$year—${year + 1} · ${if (termCode == "3") "第一学期" else "第二学期"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 },
                 navigationIcon = {
                     if (signInOnly) {
@@ -215,6 +237,23 @@ fun WhpuLoginScreen(
                         }
                     }
                 },
+                actions = {
+                    TextButton(
+                        onClick = { controlsExpanded = !controlsExpanded },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (busy) "正在同步…" else if (signInOnly) "登录操作" else "同步操作",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = if (controlsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
@@ -222,69 +261,134 @@ fun WhpuLoginScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            CollapsibleSection(
-                title = if (busy) "正在同步…" else if (signInOnly) "登录操作" else "$year—${year + 1} · ${if (termCode == "3") "第一学期" else "第二学期"} · 同步操作",
-                expanded = controlsExpanded,
-                onExpandedChange = { controlsExpanded = it },
-                modifier = Modifier.padding(horizontal = 8.dp),
+            AnimatedVisibility(
+                visible = controlsExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
             ) {
-                Column(Modifier.heightIn(max = controlsMaxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!signInOnly) WhpuTermSelector(term, enabled = !busy, onSelect = { year = it.year; termCode = it.code })
-                    Text(message, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(enabled = !busy && (signInOnly || academicPage), onClick = {
-                            if (signInOnly) onImported() else startSync()
-                        }) {
-                            Text(if (signInOnly) "返回${queryName}" else if (busy) "同步中…" else "同步到课表")
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        Modifier
+                            .heightIn(max = controlsMaxHeight)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!signInOnly) WhpuTermSelector(term, enabled = !busy, onSelect = { year = it.year; termCode = it.code })
+                        Text(
+                            message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(enabled = !busy && (signInOnly || academicPage), onClick = {
+                                if (signInOnly) onImported() else startSync()
+                            }) {
+                                Text(if (signInOnly) "返回${queryName}" else if (busy) "同步中…" else "同步到课表")
+                            }
+                            if (syncJob?.isActive == true) OutlinedButton(onClick = {
+                                syncJob?.cancel()
+                                message = "已取消同步，原缓存保留。"
+                            }) { Text("取消同步") }
+                            if (imported) FilledTonalButton(onClick = onImported) { Text("查看课表") }
+                            OutlinedButton(enabled = !busy, onClick = { confirmClearSession = true }) {
+                                Text("清除网页登录态 / 换账号")
+                            }
+                            TextButton(enabled = !busy, onClick = {
+                                message = "正在返回教务系统，已保留学校登录状态。"
+                                beginPageLoad()
+                                webView?.loadUrl(WhpuWebPolicy.LOGIN)
+                            }) { Text("返回教务") }
                         }
-                        if (syncJob?.isActive == true) OutlinedButton(onClick = {
-                            syncJob?.cancel()
-                            message = "已取消同步，原缓存保留。"
-                        }) { Text("取消同步") }
-                        if (imported) FilledTonalButton(onClick = onImported) { Text("查看课表") }
-                        OutlinedButton(enabled = !busy, onClick = { confirmClearSession = true }) {
-                            Text("清除网页登录态 / 换账号")
-                        }
-                        TextButton(enabled = !busy, onClick = {
-                            message = "正在返回教务系统，已保留学校登录状态。"
-                            beginPageLoad()
-                            webView?.loadUrl(WhpuWebPolicy.LOGIN)
-                        }) { Text("返回教务") }
+                        Text("学校页面：$host", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("学校页面：$host", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                WhpuLoginEntry.entries.forEachIndexed { index, entry ->
-                    SegmentedButton(
-                        selected = loginEntry == entry,
-                        onClick = {
-                            if (busy) return@SegmentedButton
-                            loginEntry = entry
-                            beginPageLoad()
-                            host = android.net.Uri.parse(entry.url).host.orEmpty()
-                            webView?.stopLoading()
-                            webView?.loadUrl(entry.url)
-                        },
-                        enabled = !busy,
-                        shape = SegmentedButtonDefaults.itemShape(index, WhpuLoginEntry.entries.size),
-                    ) { Text(entry.label, maxLines = 1) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    WhpuLoginEntry.entries.forEach { entry ->
+                        val selected = loginEntry == entry
+                        Surface(
+                            selected = selected,
+                            onClick = {
+                                if (busy) return@Surface
+                                loginEntry = entry
+                                beginPageLoad()
+                                host = android.net.Uri.parse(entry.url).host.orEmpty()
+                                webView?.stopLoading()
+                                webView?.loadUrl(entry.url)
+                            },
+                            enabled = !busy,
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp, horizontal = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             pageError?.let { error ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.heightIn(max = controlsMaxHeight).verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(error, style = MaterialTheme.typography.bodySmall,
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            error,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        TextButton(enabled = !busy, onClick = {
-                            beginPageLoad()
-                            webView?.loadUrl(loginEntry.url)
-                        }) { Text("重试") }
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                beginPageLoad()
+                                webView?.loadUrl(loginEntry.url)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text("重试") }
                     }
                 }
             }
