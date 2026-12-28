@@ -1,11 +1,11 @@
 {
-  "version": "1.2.0",
-  "notes": "• 新增「学费缴纳」模块（「校园」Tab 快捷工具区进入）：接入校园统一支付平台，原生查看当前待缴总额、按学年分组的待缴明细（支持展开查看应收、实交、减免、缓缴与欠费），并支持离线缓存保留。\n• 新增缴费历史与电子收费单查询：查看历次网上缴费订单与财务收费单，点击单笔可展开完整收费项目明细及电子票据状态。\n• 新增应用内电子发票预览与打印：兼容图片票据、PDF 与 PdfViewer 内嵌票据，支持手势缩放预览、调起 Android 系统打印服务、另存文件及分享；待申请开票记录可直达官方页申请。\n• 接入官方原网页微信缴费：融合门户跳转自动升级 HTTPS 443，支持自动交接缴费会话与拉起微信支付，并新增 Ionic 视口塌陷修复。\n• 新增「校园」Tab 单次待缴提醒：存在待缴学费时仅在「校园」Tab 内提示一次，关闭或查看后不再重复打扰。",
-  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.2.0",
-  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.2.0/WHPU-Pocket-1.2.0.apk",
-  "apkName": "WHPU-Pocket-1.2.0.apk",
-  "apkSizeBytes": 6781048,
-  "apkSha256": "FAF416F54CA875788861B8018A48EF9684E01F219E95B21C2BAA8D5AC6BABB58",
+  "version": "1.2.1",
+  "notes": "• 绩点满绩标尺自动匹配与手动纠错：修复「校园」仪表台 GPA 标尺误显示 4.5 的问题，默认切换为武汉轻工大学 5.0 满绩制并支持按教务成绩自动匹配；成绩查询页新增「满绩纠错」入口（支持 5.0 / 4.5 / 4.0 快捷切换与自定义输入），不改动教务原始绩点数值。\n• 教务课程自由配色（24 色预设 + HSL 自由调色）：点开任意教务导入课程（或自建日程）即可通过「配色与背景」自由选色，内置 24 色精选色板与色相/饱和度/亮度自由调色滑块，教务刷新课表不会覆盖，并同步至单日视图、「此刻」时间轴及导出长图。\n• 单门课程格子背景图与文字凸显：支持给任意单门课程设置专属图片作为格子背景，自动压缩本地缓存不掉帧，叠加可调浓度（25% ~ 85%）暗色渐变遮罩与高对比文字投影，照片清晰且课名地点醒目易读。\n• 整表多彩主题、格子透明度与壁纸遮罩增强：课表设置新增 5 套整表多彩配色主题（默认色盘扩至 12 色减少撞色）、「课程格子不透明度」滑块（35% ~ 100%）与壁纸遮罩色调（跟随主题 / 暗色压底 / 浅色压底），全屏背景预览实时同步真实课表样式。",
+  "pageUrl": "https://github.com/sky-initial/WHPU-campus/releases/tag/v1.2.1",
+  "downloadUrl": "https://github.com/sky-initial/WHPU-campus/releases/download/v1.2.1/WHPU-Pocket-1.2.1.apk",
+  "apkName": "WHPU-Pocket-1.2.1.apk",
+  "apkSizeBytes": 6862968,
+  "apkSha256": "3AA5333AF386C4CE041D54EA0511947E943414CB63447D3091C3667E4DD96502",
   "mirrors": [
     "https://gh-proxy.com/",
     "https://hk.gh-proxy.com/",
