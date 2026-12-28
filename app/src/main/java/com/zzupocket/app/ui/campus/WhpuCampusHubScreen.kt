@@ -126,6 +126,9 @@ fun WhpuCampusHubScreen(
     val gpaSummary = remember(allGradeSnapshots) {
         WhpuGradeGpaCalculator.calculate(allGradeSnapshots, GradeFilter.ALL)
     }
+    val resolvedMaxGpa = remember(allGradeSnapshots, uiPrefs.gpaScaleOverride) {
+        WhpuGradeGpaCalculator.resolveMaxGpa(allGradeSnapshots, uiPrefs.gpaScaleOverride?.toDouble())
+    }
     val nextExamInfo = remember(currentExams) {
         val today = WhpuCalendar.today()
         val upcoming = currentExams?.snapshot?.exams.orEmpty()
@@ -443,7 +446,10 @@ fun WhpuCampusHubScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                GpaPrecisionScale(gpa = gpaSummary.gpa)
+                                GpaPrecisionScale(
+                                    gpa = gpaSummary.gpa,
+                                    maxGpa = resolvedMaxGpa.maxGpa,
+                                )
                             }
                         }
                     }

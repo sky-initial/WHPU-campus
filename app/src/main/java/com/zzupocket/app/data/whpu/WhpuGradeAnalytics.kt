@@ -119,6 +119,12 @@ data class TermGpaSummary(
     val rows: List<ResolvedGradeRow>,
 )
 
+data class ResolvedMaxGpa(
+    val maxGpa: Double,
+    val isCustom: Boolean,
+    val inferredFromGrades: Boolean,
+)
+
 data class GradeGpaSummary(
     val gpa: Double?,
     val weightedAverageScore: Double?,
@@ -147,6 +153,100 @@ data class GradeGpaSummary(
  * - 全部学期总汇自动跳过 0 门课的未出分空学期。
  */
 object WhpuGradeGpaCalculator {
+
+    const val DEFAULT_MAX_GPA: Double = 5.0
+    const val MIN_MAX_GPA: Double = 1.0
+    const val MAX_MAX_GPA: Double = 10.0
+
+    /**
+     * 基于已缓存的教务官方成绩记录自动推断满绩点制式（4.0 / 4.5 / 5.0 等）。
+     *
+     * 仅使用教务明确下发的官方 `jd`（绩点），避免用兜底规则自证循环：
+     * - 若任意有效课程官方绩点 > 4.5，直接确认 5.0 制（若超过 5.0 则向上取 0.5 档）；
+     * - 否则检查百分制成绩（纯数字 60~100）与官方绩点的对应关系：
+     *   - 符合武汉轻工大学五分制 `jd ≈ (score - 50) / 10`（允许 ±0.08 误差）→ 返回 5.0；
+     *   - 若 90 分以上明显封顶 4.0 且不符合五分制 → 返回 4.0；
+     *   - 若出现 4.05~4.55 且 95 分以上封顶 4.5 → 返回 4.5；
+     * - 样本不足时返回 null，由调用方兜底 [DEFAULT_MAX_GPA]（5.0）。
+     */
+    fun inferMaxGpa(snapshots: List<WhpuGradesSnapshot>): Double? {
+        val validGrades = snapshots
+            .asSequence()
+            .flatMap { it.grades.asSequence() }
+            .filter { it.voided?.trim() != "是" && !it.grade.isNullOrBlank() }
+            .toList()
+        if (validGrades.isEmpty()) return null
+
+        val officialGps = validGrades.mapNotNull { g ->
+            parseDouble(g.gradePoint)?.takeIf { it > 0.0 }
+        }
+        if (officialGps.isEmpty()) return null
+
+        val highestGp = officialGps.max()
+        if (highestGp > 5.0 + 1e-6) {
+            return (kotlin.math.ceil(highestGp * 2.0) / 2.0).coerceAtMost(MAX_MAX_GPA)
+        }
+        if (highestGp > 4.5 + 1e-6) {
+            return 5.0
+        }
+
+        // 只取原始就是纯数字（60..100）的百分制课程与官方绩点配对
+        val numericPairs = validGrades.mapNotNull { g ->
+            val score = g.grade?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 60.0..100.0 }
+                ?: return@mapNotNull null
+            val gp = parseDouble(g.gradePoint)?.takeIf { it > 0.0 } ?: return@mapNotNull null
+            score to gp
+        }
+        if (numericPairs.isEmpty()) return null
+
+        var fiveScaleMatches = 0
+        var fourCapMatches = 0
+        var fourHalfCapMatches = 0
+        for ((score, gp) in numericPairs) {
+            val expectedFive = (score - 50.0) / 10.0
+            if (kotlin.math.abs(gp - expectedFive) <= 0.08) {
+                fiveScaleMatches++
+            }
+            if (score >= 92.0 && gp in 3.95..4.05) {
+                fourCapMatches++
+            } else if (score in 85.0..89.9 && gp in 3.65..3.85 && kotlin.math.abs(gp - expectedFive) > 0.12) {
+                fourCapMatches++
+            }
+            if (score >= 96.0 && gp in 4.45..4.55) {
+                fourHalfCapMatches++
+            }
+        }
+
+        if (fourCapMatches > 0 && fourCapMatches >= fiveScaleMatches && highestGp <= 4.05) {
+            return 4.0
+        }
+        if (fourHalfCapMatches > 0 && fiveScaleMatches == 0 && highestGp <= 4.55) {
+            return 4.5
+        }
+        if (fiveScaleMatches > 0 && fiveScaleMatches * 2 >= numericPairs.size) {
+            return 5.0
+        }
+        return null
+    }
+
+    /** 解析最终生效的满绩点：优先用户手动纠错 → 教务成绩自动匹配 → 默认 5.0。 */
+    fun resolveMaxGpa(
+        snapshots: List<WhpuGradesSnapshot>,
+        overrideMaxGpa: Double? = null,
+    ): ResolvedMaxGpa {
+        val custom = overrideMaxGpa?.takeIf { it.isFinite() && it in MIN_MAX_GPA..MAX_MAX_GPA }
+        if (custom != null) {
+            return ResolvedMaxGpa(maxGpa = custom, isCustom = true, inferredFromGrades = false)
+        }
+        val inferred = inferMaxGpa(snapshots)
+        return if (inferred != null) {
+            ResolvedMaxGpa(maxGpa = inferred, isCustom = false, inferredFromGrades = true)
+        } else {
+            ResolvedMaxGpa(maxGpa = DEFAULT_MAX_GPA, isCustom = false, inferredFromGrades = false)
+        }
+    }
+
+    fun formatMaxGpa(value: Double): String = String.format(Locale.US, "%.1f", value)
 
     fun termLabel(term: WhpuTerm): String =
         "${term.year}-${term.year + 1} 第${if (term.code == "3") "一" else "二"}学期"

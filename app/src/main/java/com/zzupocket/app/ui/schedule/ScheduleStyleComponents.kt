@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zzupocket.app.core.ScheduleText
 import com.zzupocket.app.data.prefs.AppVisualStyle
+import com.zzupocket.app.data.prefs.CoursePalettePreset
 import com.zzupocket.app.domain.Period
 import com.zzupocket.app.domain.Session
 import com.zzupocket.app.ui.components.EmptyStateCard
@@ -205,7 +206,7 @@ internal fun ScheduleReferenceHeader(
                     )
                 }
                 DropdownMenuItem(
-                    text = { Text("课表显示与作息设置") },
+                    text = { Text("课表外观、背景与作息设置") },
                     leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                     onClick = { menuExpanded = false; onOpenDisplaySettings() },
                 )
@@ -270,6 +271,7 @@ internal fun ScheduleDayFlowView(
     weekMonday: LocalDate?,
     today: LocalDate,
     dayCount: Int,
+    palettePreset: CoursePalettePreset = CoursePalettePreset.STYLE_DEFAULT,
     onSessionClick: (Session) -> Unit,
 ) {
     val initialDay = remember(weekMonday, today, dayCount) {
@@ -362,7 +364,9 @@ internal fun ScheduleDayFlowView(
                         startP?.startText ?: session.startTime,
                         endP?.endText ?: session.endTime,
                     ).takeIf { it.size == 2 }?.joinToString(" – ") ?: "第 ${session.startUnit}-${session.endUnit} 节"
-                    val accent = styleCourseColors(session.courseCode, style, dark).first
+                    val accent = parseCourseColorArgb(session.color)
+                        ?.let { customCourseColors(it, dark).first }
+                        ?: resolvePaletteCourseColors(session.courseCode, style, palettePreset, dark).first
 
                     GlassCard(
                         onClick = { onSessionClick(session) },
@@ -449,17 +453,17 @@ internal fun ScheduleDayFlowView(
 }
 
 /**
- * 按三套视觉风格与深浅色返回课程块的 `(背景色, 主文字色, 副文字色)`，兼顾高对比与高级感。
+ * 按三套视觉风格与深浅色返回课程块的 `(背景色, 主文字色, 副文字色)`，兼顾高对比与高级感（12 色防撞色）。
  */
 internal fun styleCourseColors(
     courseCode: String,
     style: AppVisualStyle,
     dark: Boolean,
 ): Triple<Color, Color, Color> {
-    val idx = (courseCode.hashCode() and 0x7fffffff) % 8
+    val idx = (courseCode.hashCode() and 0x7fffffff) % 12
     return when (style) {
         AppVisualStyle.TACTILE -> {
-            // 硬件原子：鲜明而克制的现代工业色块（参考用户截图的高辨识度活力色块，去廉价荧光感）
+            // 硬件原子：鲜明而克制的现代工业色块（12 色扩展，去廉价荧光感）
             val lightBgs = listOf(
                 Color(0xFFE84A69), // 珊瑚红
                 Color(0xFF2CB589), // 翡翠青
@@ -469,16 +473,24 @@ internal fun styleCourseColors(
                 Color(0xFF0E9AA7), // 深海蓝青
                 Color(0xFFD95B43), // 砖橘
                 Color(0xFF567D46), // 橄榄绿
+                Color(0xFFD8437F), // 浆果玫红
+                Color(0xFF0288D1), // 晴空蓝
+                Color(0xFF9C51B6), // 丁香紫
+                Color(0xFFA16B47), // 焦糖棕
             )
             val darkBgs = listOf(
-                Color(0xFF4B2130),
-                Color(0xFF1A3D33),
-                Color(0xFF1E3254),
-                Color(0xFF473018),
-                Color(0xFF302652),
-                Color(0xFF173A42),
-                Color(0xFF462721),
-                Color(0xFF263B22),
+                Color(0xFF542234),
+                Color(0xFF1A4539),
+                Color(0xFF1F3861),
+                Color(0xFF523519),
+                Color(0xFF362A5E),
+                Color(0xFF16414A),
+                Color(0xFF4F2B24),
+                Color(0xFF2A4225),
+                Color(0xFF542038),
+                Color(0xFF173D59),
+                Color(0xFF42254F),
+                Color(0xFF4A3323),
             )
             if (dark) {
                 Triple(darkBgs[idx], Color(0xFFF4F6FA), Color(0xFFC9D0DC))
@@ -497,6 +509,10 @@ internal fun styleCourseColors(
                 Color(0xFFF9E4EF),
                 Color(0xFFF7EED2),
                 Color(0xFFE2F1DB),
+                Color(0xFFFFDCE5),
+                Color(0xFFDCE5FF),
+                Color(0xFFD5F2EA),
+                Color(0xFFF2E2FA),
             )
             val darkBgs = listOf(
                 Color(0xFF1B344C),
@@ -507,6 +523,10 @@ internal fun styleCourseColors(
                 Color(0xFF462439),
                 Color(0xFF42381E),
                 Color(0xFF233B25),
+                Color(0xFF4A2332),
+                Color(0xFF222E52),
+                Color(0xFF163D38),
+                Color(0xFF3B244A),
             )
             if (dark) {
                 Triple(darkBgs[idx].copy(alpha = 0.86f), Color(0xFFF0F4FA), Color(0xFFB7C5D8))
@@ -526,6 +546,10 @@ internal fun styleCourseColors(
                 Color(0xFFEBE0E2),
                 Color(0xFFDEE6E6),
                 Color(0xFFE7E8DA),
+                Color(0xFFEBDCD8),
+                Color(0xFFD9E1EA),
+                Color(0xFFDFEAE3),
+                Color(0xFFE8DFEA),
             )
             val darkBgs = listOf(
                 Color(0xFF252420),
@@ -536,6 +560,10 @@ internal fun styleCourseColors(
                 Color(0xFF2A2023),
                 Color(0xFF1C2627),
                 Color(0xFF24261E),
+                Color(0xFF2C2220),
+                Color(0xFF1E232C),
+                Color(0xFF1D2823),
+                Color(0xFF28202B),
             )
             if (dark) {
                 Triple(darkBgs[idx], Color(0xFFECEEF2), Color(0xFFA7B0BE))

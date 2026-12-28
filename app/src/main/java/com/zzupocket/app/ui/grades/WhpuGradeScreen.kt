@@ -3,7 +3,9 @@ package com.zzupocket.app.ui.grades
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -59,14 +64,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zzupocket.app.core.AppGraph
+import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.whpu.GradeFilter
 import com.zzupocket.app.data.whpu.GradeGpaSummary
 import com.zzupocket.app.data.whpu.GradeRowDedupRole
 import com.zzupocket.app.data.whpu.ResolvedGradeRow
+import com.zzupocket.app.data.whpu.ResolvedMaxGpa
 import com.zzupocket.app.data.whpu.WhpuAcademicException
 import com.zzupocket.app.data.whpu.WhpuAccountId
 import com.zzupocket.app.data.whpu.WhpuCalendar
@@ -105,6 +113,8 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     val cached by cacheFlow.collectAsStateWithLifecycle(initialValue = null)
     val allCacheFlow = remember { repository.observeAllCached() }
     val allCached by allCacheFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val uiPrefsFlow = remember { AppGraph.uiPrefsStore.flow }
+    val uiPrefs by uiPrefsFlow.collectAsStateWithLifecycle(initialValue = UiPrefs())
     val snapshot = cached?.takeIf { it.term == term }
 
     var message by remember { mutableStateOf<String?>(null) }
@@ -114,6 +124,7 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
     var gpaAllTerms by remember { mutableStateOf(false) }
     var gradeFilter by remember { mutableStateOf(GradeFilter.ALL) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showMaxGpaDialog by remember { mutableStateOf(false) }
     val dateFormat = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(WhpuCalendar.zone) }
 
     val nonEmptyCachedCount = remember(allCached) { allCached.count { it.grades.isNotEmpty() } }
@@ -125,6 +136,10 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
         WhpuGradeGpaCalculator.calculateForTerm(snapshot, allCached, gradeFilter)
     }
     val gpaSummary = if (effectiveAllTerms) allTermsSummary else currentTermSummary
+    val autoMaxGpa = remember(allCached) { WhpuGradeGpaCalculator.inferMaxGpa(allCached) }
+    val resolvedMaxGpa = remember(allCached, uiPrefs.gpaScaleOverride) {
+        WhpuGradeGpaCalculator.resolveMaxGpa(allCached, uiPrefs.gpaScaleOverride?.toDouble())
+    }
     val visibleRows = remember(currentTermSummary, selection.loaded) {
         if (!selection.loaded) emptyList()
         else currentTermSummary.terms.firstOrNull()?.rows.orEmpty()
@@ -192,6 +207,18 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
         )
     }
 
+    if (showMaxGpaDialog) {
+        MaxGpaScaleDialog(
+            resolved = resolvedMaxGpa,
+            inferredAuto = autoMaxGpa,
+            onDismiss = { showMaxGpaDialog = false },
+            onSave = { value ->
+                showMaxGpaDialog = false
+                scope.launch { AppGraph.uiPrefsStore.setGpaScaleOverride(value) }
+            },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -230,12 +257,14 @@ fun WhpuGradeScreen(onBack: () -> Unit, onLogin: () -> Unit) {
                 item(key = "gpa_summary") {
                     GpaSummaryCard(
                         summary = gpaSummary,
+                        resolvedMaxGpa = resolvedMaxGpa,
                         allTermsSelected = effectiveAllTerms,
                         hasCurrentSnapshot = snapshot != null,
                         cachedTermCount = nonEmptyCachedCount,
                         filter = gradeFilter,
                         onSelectScope = { gpaAllTerms = it },
                         onSelectFilter = { gradeFilter = it },
+                        onOpenMaxGpa = { showMaxGpaDialog = true },
                         onOpenExport = { showExportDialog = true },
                         modifier = Modifier.sharedBoundsIfAvailable(SharedKeys.GRADES),
                     )
@@ -488,12 +517,14 @@ private fun GradeCourseCard(row: ResolvedGradeRow) {
 @Composable
 private fun GpaSummaryCard(
     summary: GradeGpaSummary,
+    resolvedMaxGpa: ResolvedMaxGpa,
     allTermsSelected: Boolean,
     hasCurrentSnapshot: Boolean,
     cachedTermCount: Int,
     filter: GradeFilter,
     onSelectScope: (Boolean) -> Unit,
     onSelectFilter: (GradeFilter) -> Unit,
+    onOpenMaxGpa: () -> Unit,
     onOpenExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -564,23 +595,68 @@ private fun GpaSummaryCard(
                 )
             }
 
-            // 简洁进度分布条（展示通过率 / GPA 占比）
-            val gpaRatio = ((summary.gpa ?: 0.0) / 5.0).toFloat().coerceIn(0f, 1f)
-            if (summary.countedCourseCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                ) {
+            // 简洁进度分布条（按当前满绩点上限展示 GPA 占比，可点击纠错满绩点）
+            val maxGpa = resolvedMaxGpa.maxGpa
+            val gpaRatio = ((summary.gpa ?: 0.0) / maxGpa).toFloat().coerceIn(0f, 1f)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (summary.countedCourseCount > 0) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(gpaRatio.coerceAtLeast(0.06f))
-                            .fillMaxHeight()
+                            .fillMaxWidth()
+                            .height(6.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(gpaRatio.coerceAtLeast(0.06f))
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val scaleSource = when {
+                        resolvedMaxGpa.isCustom -> "手动纠错"
+                        resolvedMaxGpa.inferredFromGrades -> "教务自动匹配"
+                        else -> "默认制式"
+                    }
+                    Text(
+                        text = "满绩点标尺 ${WhpuGradeGpaCalculator.formatMaxGpa(maxGpa)} · $scaleSource",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = if (dark) 0.45f else 0.78f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenMaxGpa),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "满绩纠错",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -688,4 +764,106 @@ private fun GpaMetricItem(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MaxGpaScaleDialog(
+    resolved: ResolvedMaxGpa,
+    inferredAuto: Double?,
+    onDismiss: () -> Unit,
+    onSave: (Float?) -> Unit,
+) {
+    val autoDisplay = WhpuGradeGpaCalculator.formatMaxGpa(inferredAuto ?: WhpuGradeGpaCalculator.DEFAULT_MAX_GPA)
+    var useAuto by remember(resolved) { mutableStateOf(!resolved.isCustom) }
+    var customText by remember(resolved) {
+        mutableStateOf(
+            if (resolved.isCustom) WhpuGradeGpaCalculator.formatMaxGpa(resolved.maxGpa)
+            else autoDisplay,
+        )
+    }
+    val parsed = customText.trim().toDoubleOrNull()
+    val validCustom = parsed != null &&
+        parsed.isFinite() &&
+        parsed in WhpuGradeGpaCalculator.MIN_MAX_GPA..WhpuGradeGpaCalculator.MAX_MAX_GPA
+    val presets = listOf(5.0, 4.5, 4.0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("满绩点标尺设置") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "平均学分绩点严格按教务下发绩点计算；满绩点仅用于「校园」仪表台和本页的进度标尺上限，若与学院实际制式不符可在此纠错。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = useAuto,
+                        onClick = {
+                            useAuto = true
+                            customText = autoDisplay
+                        },
+                        label = {
+                            Text(
+                                if (inferredAuto != null) "自动匹配 ($autoDisplay)"
+                                else "自动默认 ($autoDisplay)",
+                            )
+                        },
+                    )
+                    presets.forEach { preset ->
+                        val label = WhpuGradeGpaCalculator.formatMaxGpa(preset)
+                        FilterChip(
+                            selected = !useAuto && parsed != null && kotlin.math.abs(parsed - preset) < 1e-4,
+                            onClick = {
+                                useAuto = false
+                                customText = label
+                            },
+                            label = { Text("$label 制") },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { raw ->
+                        val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
+                        useAuto = false
+                        customText = filtered
+                    },
+                    label = { Text("自定义满绩点（1.0 - 10.0）") },
+                    placeholder = { Text("例如 5.0") },
+                    singleLine = true,
+                    isError = !useAuto && !validCustom,
+                    supportingText = {
+                        if (!useAuto && !validCustom) {
+                            Text("请输入 1.0 到 10.0 之间的数字")
+                        } else if (useAuto) {
+                            Text(
+                                if (inferredAuto != null) "当前已根据教务成绩自动识别为 $autoDisplay 满绩制"
+                                else "尚未检测到足够百分制样本，默认采用 5.0 满绩制",
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = useAuto || validCustom,
+                onClick = {
+                    if (useAuto) onSave(null)
+                    else onSave(parsed!!.toFloat())
+                },
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }

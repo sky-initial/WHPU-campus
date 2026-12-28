@@ -171,4 +171,38 @@ class DisplayOverrideTest {
         assertNull(ScheduleRepository.parseWeeks(""))
         assertNull(ScheduleRepository.parseWeeks("x,y")) // 全非法 → 全部周兜底
     }
+
+    @Test
+    fun `颜色与单格背景图覆盖作用整门课并夹紧遮罩`() {
+        val sessions = listOf(
+            session("154014", "软件工程概论", 2, 1, "中2414"),
+            session("154015", "编译原理", 4, 3, "南1_206"),
+        )
+        val out = ScheduleRepository.applyDisplayOverrides(
+            sessions,
+            listOf(
+                DisplayOverrideEntity(
+                    id = "194|154014|color", semesterId = 194, courseCode = "154014",
+                    kind = ScheduleRepository.KIND_COLOR, weekday = null, startUnit = null,
+                    value = "#3E7BFA", updatedAt = 0,
+                ),
+                DisplayOverrideEntity(
+                    id = "194|154014|bg_image", semesterId = 194, courseCode = "154014",
+                    kind = ScheduleRepository.KIND_BG_IMAGE, weekday = null, startUnit = null,
+                    value = "cb_demo.jpg", updatedAt = 0,
+                ),
+                DisplayOverrideEntity(
+                    id = "194|154014|bg_scrim", semesterId = 194, courseCode = "154014",
+                    kind = ScheduleRepository.KIND_BG_SCRIM, weekday = null, startUnit = null,
+                    value = "0.95", updatedAt = 0,
+                ),
+            ),
+        )
+        assertEquals("#3E7BFA", out[0].color)
+        assertEquals("cb_demo.jpg", out[0].bgImage)
+        assertEquals(0.85f, out[0].bgScrim!!, 1e-6f)
+        assertNull(out[1].color)
+        assertNull(out[1].bgImage)
+        assertNull(out[1].bgScrim)
+    }
 }

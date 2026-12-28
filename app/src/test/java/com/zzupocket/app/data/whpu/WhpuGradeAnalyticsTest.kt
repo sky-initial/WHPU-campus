@@ -310,4 +310,48 @@ class WhpuGradeAnalyticsTest {
         assertEquals(1, emptyView.terms.size)
         assertTrue(emptyView.terms.single().rows.isEmpty())
     }
+
+    @Test
+    fun `infers 5_0 max gpa from official WHPU numeric grades and high grade points`() {
+        val snap = WhpuGradesSnapshot(
+            term = WhpuTerm(2025, "3"),
+            grades = listOf(
+                grade("高等数学", score = "92", credits = "4.0", gp = "4.2", cgp = "16.8"),
+                grade("大学英语", score = "84", credits = "2.0", gp = "3.4", cgp = "6.8"),
+            ),
+            fetchedAt = 1000L,
+        )
+        assertEquals(5.0, WhpuGradeGpaCalculator.inferMaxGpa(listOf(snap))!!, 1e-6)
+
+        val resolved = WhpuGradeGpaCalculator.resolveMaxGpa(listOf(snap), overrideMaxGpa = null)
+        assertEquals(5.0, resolved.maxGpa, 1e-6)
+        assertFalse(resolved.isCustom)
+        assertTrue(resolved.inferredFromGrades)
+    }
+
+    @Test
+    fun `infers 4_0 max gpa when high scores cap at 4_0 and falls back to 5_0 when empty`() {
+        val fourScaleSnap = WhpuGradesSnapshot(
+            term = WhpuTerm(2025, "3"),
+            grades = listOf(
+                grade("微积分", score = "95", credits = "4.0", gp = "4.0", cgp = "16.0"),
+                grade("线性代数", score = "93", credits = "3.0", gp = "4.0", cgp = "12.0"),
+                grade("物理", score = "87", credits = "3.0", gp = "3.7", cgp = "11.1"),
+            ),
+            fetchedAt = 1000L,
+        )
+        assertEquals(4.0, WhpuGradeGpaCalculator.inferMaxGpa(listOf(fourScaleSnap))!!, 1e-6)
+
+        // 空成绩兜底默认 5.0
+        val emptyResolved = WhpuGradeGpaCalculator.resolveMaxGpa(emptyList(), overrideMaxGpa = null)
+        assertEquals(5.0, emptyResolved.maxGpa, 1e-6)
+        assertFalse(emptyResolved.isCustom)
+        assertFalse(emptyResolved.inferredFromGrades)
+
+        // 手动纠错优先于自动推断
+        val customResolved = WhpuGradeGpaCalculator.resolveMaxGpa(listOf(fourScaleSnap), overrideMaxGpa = 4.5)
+        assertEquals(4.5, customResolved.maxGpa, 1e-6)
+        assertTrue(customResolved.isCustom)
+        assertFalse(customResolved.inferredFromGrades)
+    }
 }

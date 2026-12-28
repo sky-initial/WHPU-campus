@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.zzupocket.app.data.prefs.BackgroundScrimTone
 import com.zzupocket.app.data.prefs.UiPrefs
 
 /**
@@ -57,8 +58,13 @@ fun WallpaperLayers(image: ImageBitmap, prefs: UiPrefs) {
         )
 
         val surface = MaterialTheme.colorScheme.surface
+        val scrimColor = when (prefs.backgroundScrimTone) {
+            BackgroundScrimTone.AUTO -> surface
+            BackgroundScrimTone.DARK -> Color(0xFF0E1117)
+            BackgroundScrimTone.LIGHT -> Color(0xFFF8F9FC)
+        }
         if (prefs.backgroundScrim > 0f) {
-            Box(Modifier.fillMaxSize().background(surface.copy(alpha = prefs.backgroundScrim)))
+            Box(Modifier.fillMaxSize().background(scrimColor.copy(alpha = prefs.backgroundScrim)))
         }
 
         // 顶部（状态栏 + 顶部栏 + 周次条）

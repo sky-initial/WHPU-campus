@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zzupocket.app.data.prefs.AppVisualStyle
+import com.zzupocket.app.data.whpu.WhpuGradeGpaCalculator
 import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 import com.zzupocket.app.ui.theme.LocalVisualStyle
 import com.zzupocket.app.ui.theme.TactileColors
@@ -270,11 +271,17 @@ fun FlipCountdownDigits(
 @Composable
 fun GpaPrecisionScale(
     gpa: Double?,
+    maxGpa: Double = WhpuGradeGpaCalculator.DEFAULT_MAX_GPA,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalVisualStyle.current
     val scheme = MaterialTheme.colorScheme
-    val ratio = remember(gpa) { ((gpa ?: 0.0) / 4.5).toFloat().coerceIn(0f, 1f) }
+    val safeMax = remember(maxGpa) {
+        maxGpa.takeIf { it.isFinite() }
+            ?.coerceIn(WhpuGradeGpaCalculator.MIN_MAX_GPA, WhpuGradeGpaCalculator.MAX_MAX_GPA)
+            ?: WhpuGradeGpaCalculator.DEFAULT_MAX_GPA
+    }
+    val ratio = remember(gpa, safeMax) { ((gpa ?: 0.0) / safeMax).toFloat().coerceIn(0f, 1f) }
     val animatedRatio by animateFloatAsState(
         targetValue = ratio,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
@@ -313,7 +320,11 @@ fun GpaPrecisionScale(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("0.0", style = MaterialTheme.typography.labelSmall.tabular(), color = scheme.onSurfaceVariant)
-                    Text("4.5", style = MaterialTheme.typography.labelSmall.tabular(), color = scheme.onSurfaceVariant)
+                    Text(
+                        WhpuGradeGpaCalculator.formatMaxGpa(safeMax),
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
             }
         }

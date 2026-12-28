@@ -37,10 +37,14 @@ data class Plan(
     /** 出现在哪些教学周（升序） */
     val weeks: List<Int>,
     val roomText: String?,
-    /** [PlanColor] 的 name；为空用默认色 */
+    /** [PlanColor] 的 name 或 `#RRGGBB` 十六进制色值；为空用默认色 */
     val colorKey: String?,
     /** 手动补录课程的主讲老师（可空）；日程恒为 null */
     val teacherName: String? = null,
+    /** 单格自定义背景图文件名（可选） */
+    val bgImage: String? = null,
+    /** 单格背景图遮罩浓度（可选） */
+    val bgScrim: Float? = null,
 ) {
     val weekCount: Int get() = weeks.size
     val kind: PlanKind get() = PlanKind.ofCode(code)
@@ -59,6 +63,8 @@ data class PlanSpec(
     val colorKey: String? = null,
     val teacherName: String? = null,
     val kind: PlanKind = PlanKind.EVENT,
+    val bgImage: String? = null,
+    val bgScrim: Float? = null,
 )
 
 /**

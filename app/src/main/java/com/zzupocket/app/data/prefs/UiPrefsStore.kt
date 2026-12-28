@@ -32,6 +32,22 @@ enum class GridDensity { COMPACT, STANDARD, COMFORTABLE }
 /** 课程配色：多彩（按课程代码取色）/ 单色（统一用主题色） */
 enum class CourseColorMode { COLORFUL, SINGLE }
 
+/** 整张课表的自动配色色盘（仅在多彩模式、未对单门课单独改色时生效） */
+enum class CoursePalettePreset(val label: String) {
+    STYLE_DEFAULT("跟随界面风格"),
+    VIBRANT("活力多巴胺"),
+    PASTEL("清新马卡龙"),
+    MORANDI("高级莫兰迪"),
+    CANDY("糖果霓虹"),
+}
+
+/** 课表壁纸遮罩色调：自动跟随深浅主题 / 暗色压底 / 浅色压底 */
+enum class BackgroundScrimTone(val label: String) {
+    AUTO("跟随主题"),
+    DARK("暗色压底"),
+    LIGHT("浅色压底"),
+}
+
 /**
  * 课程块描边。
  *
@@ -79,6 +95,14 @@ data class UiPrefs(
     val liveOutlineEnabled: Boolean = true,
     val liveOutlineWidth: Int = 2,
     val colorMode: CourseColorMode = CourseColorMode.COLORFUL,
+    /** 整张课表的自动多彩配色方案 */
+    val coursePalettePreset: CoursePalettePreset = CoursePalettePreset.STYLE_DEFAULT,
+    /** 课程格子不透明度（null = 自动：无壁纸 100%，有壁纸 86%；手动范围 0.35f..1.0f） */
+    val courseBlockOpacity: Float? = null,
+    /** 壁纸遮罩色调 */
+    val backgroundScrimTone: BackgroundScrimTone = BackgroundScrimTone.AUTO,
+    /** 成绩满绩点手动纠错值（null = 自动匹配，兜底 5.0；手动范围 1.0f..10.0f） */
+    val gpaScaleOverride: Float? = null,
     /** 手动指定入学年；为空则不过滤（早期版本会从学号推断，已经改掉了） */
     val enrollmentYearOverride: Int? = null,
     /** 自定义课表背景图的文件路径；null = 用默认背景 */
@@ -129,6 +153,10 @@ data class UiPrefs(
 ) {
     val dayCount: Int get() = if (showWeekend) 7 else 5
 
+    /** 当前生效的课程格子不透明度（未手动设置时：有壁纸 86%，无壁纸 100%） */
+    fun effectiveCourseBlockOpacity(hasWallpaper: Boolean): Float =
+        courseBlockOpacity?.coerceIn(0.35f, 1f) ?: if (hasWallpaper) 0.86f else 1f
+
     val cellHeightDp: Int
         get() = when (density) {
             GridDensity.COMPACT -> 48
@@ -177,6 +205,14 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
             liveOutlineWidth = p[KEY_LIVE_OUTLINE_WIDTH] ?: 2,
             colorMode = p[KEY_COLOR_MODE]?.let { runCatching { CourseColorMode.valueOf(it) }.getOrNull() }
                 ?: CourseColorMode.COLORFUL,
+            coursePalettePreset = p[KEY_COURSE_PALETTE_PRESET]
+                ?.let { runCatching { CoursePalettePreset.valueOf(it) }.getOrNull() }
+                ?: CoursePalettePreset.STYLE_DEFAULT,
+            courseBlockOpacity = p[KEY_COURSE_BLOCK_OPACITY]?.takeIf { it.isFinite() }?.coerceIn(0.35f, 1f),
+            backgroundScrimTone = p[KEY_BG_SCRIM_TONE]
+                ?.let { runCatching { BackgroundScrimTone.valueOf(it) }.getOrNull() }
+                ?: BackgroundScrimTone.AUTO,
+            gpaScaleOverride = p[KEY_GPA_SCALE_OVERRIDE]?.takeIf { it.isFinite() && it in 1.0f..10.0f },
             enrollmentYearOverride = p[KEY_ENROLL_YEAR]?.takeIf { it > 0 },
             backgroundPath = p[KEY_BG_PATH],
             backgroundOpacity = p[KEY_BG_OPACITY] ?: 0.7f,
@@ -214,6 +250,16 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
     suspend fun setLiveOutline(v: Boolean) = store.edit { it[KEY_LIVE_OUTLINE] = v }
     suspend fun setLiveOutlineWidth(v: Int) = store.edit { it[KEY_LIVE_OUTLINE_WIDTH] = v }
     suspend fun setColorMode(v: CourseColorMode) = store.edit { it[KEY_COLOR_MODE] = v.name }
+    suspend fun setCoursePalettePreset(v: CoursePalettePreset) = store.edit { it[KEY_COURSE_PALETTE_PRESET] = v.name }
+    suspend fun setCourseBlockOpacity(v: Float?) = store.edit {
+        if (v == null) it.remove(KEY_COURSE_BLOCK_OPACITY)
+        else it[KEY_COURSE_BLOCK_OPACITY] = v.coerceIn(0.35f, 1f)
+    }
+    suspend fun setBackgroundScrimTone(v: BackgroundScrimTone) = store.edit { it[KEY_BG_SCRIM_TONE] = v.name }
+    suspend fun setGpaScaleOverride(v: Float?) = store.edit {
+        if (v == null) it.remove(KEY_GPA_SCALE_OVERRIDE)
+        else it[KEY_GPA_SCALE_OVERRIDE] = v.coerceIn(1.0f, 10.0f)
+    }
     suspend fun setEnrollmentYear(v: Int?) = store.edit {
         if (v == null) it.remove(KEY_ENROLL_YEAR) else it[KEY_ENROLL_YEAR] = v
     }
@@ -347,6 +393,10 @@ class UiPrefsStore internal constructor(private val store: DataStore<Preferences
         val KEY_LIVE_OUTLINE = booleanPreferencesKey("live_outline")
         val KEY_LIVE_OUTLINE_WIDTH = intPreferencesKey("live_outline_width")
         val KEY_COLOR_MODE = stringPreferencesKey("color_mode")
+        val KEY_COURSE_PALETTE_PRESET = stringPreferencesKey("course_palette_preset")
+        val KEY_COURSE_BLOCK_OPACITY = floatPreferencesKey("course_block_opacity")
+        val KEY_BG_SCRIM_TONE = stringPreferencesKey("grid_bg_scrim_tone")
+        val KEY_GPA_SCALE_OVERRIDE = floatPreferencesKey("gpa_scale_override")
         val KEY_ENROLL_YEAR = intPreferencesKey("enrollment_year")
         val KEY_BG_PATH = stringPreferencesKey("grid_bg_path")
         val KEY_BG_OPACITY = floatPreferencesKey("grid_bg_opacity")

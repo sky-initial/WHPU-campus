@@ -4,9 +4,12 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -46,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,12 +74,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.core.Enrollment
 import com.zzupocket.app.core.WeekMath
+import com.zzupocket.app.data.prefs.BackgroundScrimTone
 import com.zzupocket.app.data.prefs.BlockBorder
 import com.zzupocket.app.data.prefs.CourseColorMode
+import com.zzupocket.app.data.prefs.CoursePalettePreset
 import com.zzupocket.app.data.prefs.CourseTextMode
 import com.zzupocket.app.data.prefs.GridDensity
 import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.data.prefs.UiPrefsStore
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
+import com.zzupocket.app.ui.theme.LocalVisualStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -130,6 +138,9 @@ class DisplaySettingsViewModel : ViewModel() {
     fun setLiveOutline(v: Boolean) = viewModelScope.launch { store.setLiveOutline(v) }
     fun setLiveOutlineWidth(v: Int) = viewModelScope.launch { store.setLiveOutlineWidth(v) }
     fun setColorMode(v: CourseColorMode) = viewModelScope.launch { store.setColorMode(v) }
+    fun setCoursePalettePreset(v: CoursePalettePreset) = viewModelScope.launch { store.setCoursePalettePreset(v) }
+    fun setCourseBlockOpacity(v: Float?) = viewModelScope.launch { store.setCourseBlockOpacity(v) }
+    fun setBackgroundScrimTone(v: BackgroundScrimTone) = viewModelScope.launch { store.setBackgroundScrimTone(v) }
     fun setEnrollmentYear(v: Int?) = viewModelScope.launch { store.setEnrollmentYear(v) }
     fun setBackgroundOpacity(v: Float) = viewModelScope.launch { store.setBackgroundOpacity(v) }
     fun setBackgroundBlur(v: Float) = viewModelScope.launch { store.setBackgroundBlur(v) }
@@ -177,6 +188,9 @@ class DisplaySettingsViewModel : ViewModel() {
                     startUnit = s.startUnit,
                     endUnit = s.endUnit,
                     colorKey = s.courseCode.ifBlank { s.courseName },
+                    customColor = s.color,
+                    bgImage = s.bgImage,
+                    bgScrim = s.bgScrim,
                 )
             }
         _previewBlocks.value = picked
@@ -327,6 +341,8 @@ fun DisplaySettingsScreen(
             onOpacityChange = vm::setBackgroundOpacity,
             onBlurChange = vm::setBackgroundBlur,
             onScrimChange = vm::setBackgroundScrim,
+            onScrimToneChange = vm::setBackgroundScrimTone,
+            onBlockOpacityChange = vm::setCourseBlockOpacity,
             onNavBarTransparentChange = vm::setWallpaperNavBar,
             onDismiss = { showFullScreenPreview = false },
         )
@@ -424,7 +440,9 @@ fun DisplaySettingsScreen(
                 )
             }
 
-            SectionCard("配色") {
+            SectionCard("配色与透明度") {
+                val style = LocalVisualStyle.current
+                val dark = LocalIsDarkTheme.current
                 ChoiceRow(
                     title = "课程配色",
                     options = listOf(
@@ -434,6 +452,96 @@ fun DisplaySettingsScreen(
                     selected = prefs.colorMode,
                     onSelect = vm::setColorMode,
                 )
+                if (prefs.colorMode == CourseColorMode.COLORFUL) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("整表多彩主题", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "为未单独改色的课程分配色盘；点击课表里任意课程可单独改色或设格子背景图。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        CoursePalettePreset.entries.forEach { preset ->
+                            val selected = prefs.coursePalettePreset == preset
+                            val swatches = remember(preset, style, dark) {
+                                palettePreviewSwatches(preset, style, dark)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.4.dp else 0.6.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { vm.setCoursePalettePreset(preset) },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        swatches.forEach { swatch ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatch)
+                                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val hasWallpaper = prefs.backgroundPath != null
+                val blockAlpha = prefs.effectiveCourseBlockOpacity(hasWallpaper)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    WallpaperSlider(
+                        label = "课程格子不透明度",
+                        value = blockAlpha,
+                        range = 0.35f..1f,
+                        display = "${(blockAlpha * 100).roundToInt()}%" +
+                            if (prefs.courseBlockOpacity == null) "（默认）" else "",
+                        hint = "调低可透出课表背景壁纸；较透明时会自动加文字投影确保清晰。",
+                        onChange = { vm.setCourseBlockOpacity(it) },
+                    )
+                    if (prefs.courseBlockOpacity != null) {
+                        TextButton(
+                            onClick = { vm.setCourseBlockOpacity(null) },
+                            modifier = Modifier.align(Alignment.End),
+                        ) { Text("恢复默认不透明度") }
+                    }
+                }
             }
 
             SectionCard("正在上的课") {
@@ -527,12 +635,19 @@ fun DisplaySettingsScreen(
                             onChange = vm::setBackgroundBlur,
                         )
                         WallpaperSlider(
-                            label = "底色浓度",
+                            label = "底色遮罩浓度",
                             value = prefs.backgroundScrim,
                             range = 0f..0.9f,
                             display = "${(prefs.backgroundScrim * 100).roundToInt()}%",
-                            hint = "图片上那层主题底色。课名看不清就往右调。",
+                            hint = "图片上那层遮罩。课名看不清就往右调。",
                             onChange = vm::setBackgroundScrim,
+                        )
+                        ChoiceRow(
+                            title = "遮罩色调",
+                            hint = "照片偏亮可选暗色压底，照片偏暗可选浅色压底",
+                            options = BackgroundScrimTone.entries.map { it to it.label },
+                            selected = prefs.backgroundScrimTone,
+                            onSelect = vm::setBackgroundScrimTone,
                         )
                         SwitchRow(
                             title = "底部导航栏一起透明",
