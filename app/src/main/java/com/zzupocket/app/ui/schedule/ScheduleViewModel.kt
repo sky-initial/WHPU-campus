@@ -177,13 +177,16 @@ data class ScheduleUiState(
     fun gmsSessionsOf(week: Int): List<Session> = gmsSessions.filter { it.weekIndex == week }
 }
 
-/** 详情页看到的显示覆盖（issue #6 保底）：名称覆盖 + 各时段教室覆盖。
+/** 详情页看到的显示覆盖（issue #6 保底）：名称、各时段教室、自定义颜色与单格背景图。
  *  rooms 键 = "weekday|startUnit"（全部周）或 "weekday|startUnit|1,3,5"（分周，单双周换教室时按教室分组）。 */
 data class DisplayOverridesView(
     val name: String? = null,
     val rooms: Map<String, String> = emptyMap(),
+    val color: String? = null,
+    val bgImage: String? = null,
+    val bgScrim: Float? = null,
 ) {
-    val any: Boolean get() = name != null || rooms.isNotEmpty()
+    val any: Boolean get() = name != null || rooms.isNotEmpty() || color != null || bgImage != null
 }
 
 class ScheduleViewModel : ViewModel() {
@@ -884,6 +887,7 @@ cacheNoticeNeedsLogin = expired,
     fun deletePlan(code: String) {
         val semester = _state.value.selectedSemester ?: return
         viewModelScope.launch {
+            val oldBg = _state.value.plans.firstOrNull { it.code == code }?.bgImage
             var removed = false
             runCatching { repo.deletePlan(semester.id, code) }
                 .onSuccess { removed = true }
@@ -891,6 +895,7 @@ cacheNoticeNeedsLogin = expired,
             closePlanEditor()
             if (removed) {
                 AppGraph.appContextOrNull()?.let { ctx ->
+                    if (!oldBg.isNullOrBlank()) CourseBlockImageStore.delete(ctx, oldBg)
                     runCatching { Widgets.refreshAll(ctx) }
                         .onFailure { Log.w("ScheduleViewModel", "删除补录后刷新小组件失败", it) }
                 }
@@ -1217,6 +1222,9 @@ cacheNoticeNeedsLogin = expired,
                                 "${it.weekday}|${it.startUnit}" +
                                     (it.weeks?.takeIf { w -> w.isNotBlank() }?.let { w -> "|$w" } ?: "") to it.value
                             },
+                        color = ovs.firstOrNull { it.kind == ScheduleRepository.KIND_COLOR }?.value,
+                        bgImage = ovs.firstOrNull { it.kind == ScheduleRepository.KIND_BG_IMAGE }?.value,
+                        bgScrim = ovs.firstOrNull { it.kind == ScheduleRepository.KIND_BG_SCRIM }?.value?.toFloatOrNull(),
                     ),
                 )
             }
@@ -1415,10 +1423,34 @@ cacheNoticeNeedsLogin = expired,
         }
     }
 
-    /** 恢复一门课的教务原始显示 */
+    /** 保存单门课的自定义外观（颜色、格子背景图与遮罩浓度）；刷新课表不会覆盖。 */
+    fun applyCourseAppearance(
+        course: Course,
+        colorHex: String?,
+        bgImage: String?,
+        bgScrim: Float?,
+    ) {
+        viewModelScope.launch {
+            val prevBg = _state.value.detailOverrides?.bgImage
+            runCatching {
+                repo.saveDisplayColorOverride(course.semesterId, course.code, colorHex)
+                repo.saveDisplayBgImageOverride(course.semesterId, course.code, bgImage, bgScrim)
+            }
+            if (!prevBg.isNullOrBlank() && prevBg != bgImage) {
+                AppGraph.appContextOrNull()?.let { CourseBlockImageStore.delete(it, prevBg) }
+            }
+            reloadAfterDisplayEdit(course)
+        }
+    }
+
+    /** 恢复一门课的教务原始显示（含名称、教室、颜色与格子背景图） */
     fun resetDisplayOverrides(course: Course) {
         viewModelScope.launch {
+            val prevBg = _state.value.detailOverrides?.bgImage
             runCatching { repo.clearDisplayOverrides(course.semesterId, course.code) }
+            if (!prevBg.isNullOrBlank()) {
+                AppGraph.appContextOrNull()?.let { CourseBlockImageStore.delete(it, prevBg) }
+            }
             reloadAfterDisplayEdit(course)
         }
     }

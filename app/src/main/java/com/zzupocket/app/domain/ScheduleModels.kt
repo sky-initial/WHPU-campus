@@ -67,6 +67,10 @@ data class Session(
     val color: String?,
     /** 实验/见习类排课（print-data 的 experiment 标志；issue #7 补全的那批课） */
     val experiment: Boolean = false,
+    /** 单门课自定义格子背景图文件名（位于应用私有目录 `course_block_bg/`，通过显示覆盖注入） */
+    val bgImage: String? = null,
+    /** 单门课格子背景图遮罩浓度（0.25..0.85，默认 0.52） */
+    val bgScrim: Float? = null,
 )
 
 /** 一门课（把同一门课的多个上课时段聚在一起） */

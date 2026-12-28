@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zzupocket.app.core.ScheduleText
@@ -46,14 +48,15 @@ import com.zzupocket.app.domain.PlanColor
 import com.zzupocket.app.domain.PlanKind
 import com.zzupocket.app.domain.PlanSpec
 import com.zzupocket.app.domain.WeekMode
+import com.zzupocket.app.ui.theme.LocalIsDarkTheme
 
 /** 快捷名称：学生最常加的那几类 */
 private val QUICK_NAMES = listOf("自习", "实验", "复习", "作业", "论文", "社团")
 
-/** 自定义日程在网格/今天里的底色。深浅模式各调一档透明度，保证字看得清 */
+/** 自定义日程在网格/今天里的底色。兼容旧 [PlanColor] 枚举名与新的 `#RRGGBB` 色值。 */
 fun planBlockColor(colorKey: String?, dark: Boolean): Color {
-    val color = PlanColor.of(colorKey) ?: PlanColor.DEFAULT
-    return Color(color.argb).copy(alpha = if (dark) 0.34f else 0.52f)
+    val argb = parseCourseColorArgb(colorKey) ?: PlanColor.DEFAULT.argb
+    return customCourseColors(argb, dark).first
 }
 
 /** 新建 / 编辑自定义日程。
@@ -93,8 +96,23 @@ fun PlanEditDialog(
         mutableStateOf((initial?.weeks?.maxOrNull() ?: lastWeek).toString())
     }
     var weekMode by remember(initial) { mutableStateOf(inferWeekMode(initial, weeks)) }
+    val context = LocalContext.current
+    val dark = LocalIsDarkTheme.current
     var room by remember(initial) { mutableStateOf(initial?.roomText.orEmpty()) }
-    var color by remember(initial) { mutableStateOf(PlanColor.of(initial?.colorKey) ?: PlanColor.DEFAULT) }
+    var colorArgb by remember(initial) {
+        mutableStateOf(parseCourseColorArgb(initial?.colorKey) ?: PlanColor.DEFAULT.argb)
+    }
+    var bgImageFile by remember(initial) { mutableStateOf(initial?.bgImage) }
+    var bgScrim by remember(initial) {
+        mutableFloatStateOf(initial?.bgScrim ?: DEFAULT_COURSE_BG_SCRIM)
+    }
+    val tempFiles = remember(initial) { mutableListOf<String>() }
+
+    fun cleanupUnsaved(keep: String?) {
+        tempFiles.filter { it != keep && it != initial?.bgImage }.forEach {
+            CourseBlockImageStore.delete(context, it)
+        }
+    }
 
     val from = weekFrom.toIntOrNull()
     val to = weekTo.toIntOrNull()
@@ -108,7 +126,10 @@ fun PlanEditDialog(
     val canSave = name.isNotBlank() && rangeOk && unitOk && selectedWeeks.isNotEmpty()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            cleanupUnsaved(keep = null)
+            onDismiss()
+        },
         title = {
             val what = if (initial == null) "添加" else "编辑"
             Text(if (kind == PlanKind.COURSE) "${what}课程" else "${what}日程")
@@ -271,29 +292,38 @@ fun PlanEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                FieldLabel("颜色")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlanColor.entries.forEach { item ->
-                        Box(
-                            Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(item.argb))
-                                .then(
-                                    if (item == color) {
-                                        Modifier.border(
-                                            2.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable { color = item },
-                        )
-                    }
+                val (previewBg, previewTitle, previewSub) = remember(colorArgb, dark) {
+                    customCourseColors(colorArgb, dark)
                 }
+                val previewBitmap = rememberCourseBlockImage(context, bgImageFile)
+                CourseBlockAppearancePreview(
+                    courseName = name.ifBlank { if (kind == PlanKind.COURSE) "课程预览" else "日程预览" },
+                    teacher = if (kind == PlanKind.COURSE) teacher.takeIf { it.isNotBlank() } else null,
+                    room = room.takeIf { it.isNotBlank() },
+                    previewBgColor = previewBg,
+                    previewTitleFg = previewTitle,
+                    previewSubFg = previewSub,
+                    bgImage = previewBitmap,
+                    bgScrim = bgScrim,
+                )
+
+                CourseColorPickerSection(
+                    selectedArgb = colorArgb,
+                    allowAuto = false,
+                    onSelectArgb = { picked -> if (picked != null) colorArgb = picked },
+                )
+
+                CourseBgImageSection(
+                    courseKey = initial?.code ?: "plan_new_${semesterId}",
+                    bgImageFile = bgImageFile,
+                    bgScrim = bgScrim,
+                    onBgImagePicked = { file ->
+                        tempFiles.add(file)
+                        bgImageFile = file
+                    },
+                    onBgScrimChange = { bgScrim = it },
+                    onClearBgImage = { bgImageFile = null },
+                )
 
                 if (initial != null && canStartFocus && onStartFocus != null) {
                     TextButton(onClick = { onStartFocus(initial) }) {
@@ -307,6 +337,11 @@ fun PlanEditDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    cleanupUnsaved(keep = bgImageFile)
+                    val prevBg = initial?.bgImage
+                    if (!prevBg.isNullOrBlank() && prevBg != bgImageFile) {
+                        CourseBlockImageStore.delete(context, prevBg)
+                    }
                     onSave(
                         PlanSpec(
                             code = initial?.code,
@@ -317,9 +352,11 @@ fun PlanEditDialog(
                             endUnit = endUnit,
                             weeks = selectedWeeks,
                             roomText = room.trim().ifEmpty { null },
-                            colorKey = color.name,
+                            colorKey = formatHexRgb(colorArgb),
                             teacherName = if (kind == PlanKind.COURSE) teacher.trim().ifEmpty { null } else null,
                             kind = kind,
+                            bgImage = bgImageFile,
+                            bgScrim = if (bgImageFile != null) bgScrim else null,
                         ),
                     )
                 },
@@ -329,7 +366,10 @@ fun PlanEditDialog(
         dismissButton = {
             Row {
                 if (initial != null && onDelete != null) {
-                    TextButton(onClick = { onDelete(initial) }) {
+                    TextButton(onClick = {
+                        cleanupUnsaved(keep = null)
+                        onDelete(initial)
+                    }) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = null,
@@ -340,7 +380,10 @@ fun PlanEditDialog(
                         Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = {
+                    cleanupUnsaved(keep = null)
+                    onDismiss()
+                }) { Text("取消") }
             }
         },
     )

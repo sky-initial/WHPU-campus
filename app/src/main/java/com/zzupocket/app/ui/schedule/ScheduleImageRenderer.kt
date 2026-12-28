@@ -162,11 +162,22 @@ object ScheduleImageRenderer {
             val right = gridLeft + s.weekday * colW - 4f
             val top = gridTop + (startU - 1) * cellH + 4f
             val bottom = gridTop + endU * cellH - 4f
-            val (bg, fg) = if (s.source == ScheduleRepository.SOURCE_CUSTOM) {
-                customColor
-            } else {
-                val key = s.courseCode.ifBlank { s.courseName }
-                blockPalette[(key.hashCode() and 0x7FFFFFFF) % blockPalette.size]
+            val customArgb = parseCourseColorArgb(s.color)
+            val (bg, fg) = when {
+                customArgb != null -> {
+                    val bgInt = customArgb.toInt()
+                    val fgInt = if (relativeLuminance(customArgb) >= 0.42) {
+                        Color.rgb(0x14, 0x19, 0x23)
+                    } else {
+                        Color.WHITE
+                    }
+                    bgInt to fgInt
+                }
+                s.source == ScheduleRepository.SOURCE_CUSTOM -> customColor
+                else -> {
+                    val key = s.courseCode.ifBlank { s.courseName }
+                    blockPalette[(key.hashCode() and 0x7FFFFFFF) % blockPalette.size]
+                }
             }
             bgPaint.color = bg
             canvas.drawRoundRect(RectF(left, top, right, bottom), 14f, 14f, bgPaint)

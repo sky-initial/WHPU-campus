@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.material3.AlertDialog
@@ -72,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
@@ -96,6 +98,7 @@ import com.zzupocket.app.data.gms.GmsScheduleSource
 import com.zzupocket.app.data.prefs.AppVisualStyle
 import com.zzupocket.app.data.prefs.BlockBorder
 import com.zzupocket.app.data.prefs.CourseColorMode
+import com.zzupocket.app.data.prefs.CoursePalettePreset
 import com.zzupocket.app.data.prefs.CourseTextMode
 import com.zzupocket.app.data.prefs.GridDensity
 import com.zzupocket.app.data.prefs.UiPrefs
@@ -410,9 +413,11 @@ fun ScheduleScreen(
             course = course,
             weekIndex = if (state.gradMode) state.gmsWeekIndex else state.weekIndex,
             selectedSession = state.detailSession,
+            palettePreset = prefs.coursePalettePreset,
             onDismiss = vm::closeDetail,
             overrides = state.detailOverrides,
             onApplyEdits = vm::applyDisplayEdits,
+            onApplyAppearance = vm::applyCourseAppearance,
             onResetOverrides = vm::resetDisplayOverrides,
             activeReschedule = state.detailReschedule,
             onOpenReschedule = if (!state.gradMode) { s -> rescheduleTarget = s } else null,
@@ -637,6 +642,7 @@ private fun WeekPager(
                     weekMonday = monday,
                     today = today,
                     dayCount = prefs.dayCount,
+                    palettePreset = prefs.coursePalettePreset,
                     onSessionClick = onSessionClick,
                 )
             } else {
@@ -919,16 +925,23 @@ private fun CourseBlock(
     live: Boolean,
     onClick: (Session) -> Unit,
 ) {
+    val context = LocalContext.current
     val style = LocalVisualStyle.current
     val isExam = session.source == com.zzupocket.app.data.whpu.WhpuExamAgenda.SOURCE_EXAM
     val hasWallpaper = prefs.backgroundPath != null
+    val customArgb = remember(session.color) { parseCourseColorArgb(session.color) }
+    val bgBitmap = rememberCourseBlockImage(context, session.bgImage)
+    val hasBlockImage = !isExam && bgBitmap != null
+    val blockOpacity = prefs.effectiveCourseBlockOpacity(hasWallpaper)
+
     val (rawBg, rawTitleFg, rawSubFg) = when {
         isExam -> Triple(
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
             MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
         )
-        live && style == AppVisualStyle.TACTILE -> Triple(
+        customArgb != null -> customCourseColors(customArgb, dark)
+        live && style == AppVisualStyle.TACTILE && !hasBlockImage -> Triple(
             if (dark) TactileColors.MatteObsidianHigh else TactileColors.MatteObsidian,
             Color.White,
             Color.White.copy(alpha = 0.78f),
@@ -943,19 +956,29 @@ private fun CourseBlock(
             MaterialTheme.colorScheme.onSecondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
         )
-        else -> styleCourseColors(session.courseCode, style, dark)
+        else -> resolvePaletteCourseColors(session.courseCode, style, prefs.coursePalettePreset, dark)
     }
-    val bg = if (hasWallpaper) rawBg.copy(alpha = 0.86f) else rawBg
+
+    val effectiveAlpha = (rawBg.alpha * blockOpacity).coerceIn(0.32f, 1f)
+    val bg = rawBg.copy(alpha = effectiveAlpha)
+    val titleFg = if (hasBlockImage) Color.White else rawTitleFg
+    val subFg = if (hasBlockImage) Color.White.copy(alpha = 0.90f) else rawSubFg
+    val needsTextShadow = hasBlockImage || (blockOpacity < 0.78f && hasWallpaper)
+    val textShadow = remember(titleFg, hasBlockImage, needsTextShadow) {
+        if (needsTextShadow) courseBlockTextShadow(titleFg, strong = hasBlockImage) else null
+    }
     val decoration = when {
-        live && style == AppVisualStyle.TACTILE -> Modifier.border(1.4.dp, TactileColors.AccentOrange, corner)
+        live && style == AppVisualStyle.TACTILE -> Modifier.border(1.6.dp, TactileColors.AccentOrange, corner)
         live -> Modifier.border(prefs.liveOutlineWidth.dp, MaterialTheme.colorScheme.primary, corner)
         isExam -> Modifier.border(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f), corner)
+        hasBlockImage -> Modifier.border(0.7.dp, Color.White.copy(alpha = if (dark) 0.22f else 0.45f), corner)
         style == AppVisualStyle.FLUID -> Modifier.border(
             0.6.dp,
             Color.White.copy(alpha = if (dark) 0.16f else 0.65f),
             corner,
         )
         prefs.blockBorder == BlockBorder.SOLID -> Modifier.border(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), corner)
+        blockOpacity < 0.80f -> Modifier.border(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), corner)
         else -> Modifier
     }
 
@@ -968,6 +991,30 @@ private fun CourseBlock(
             .then(decoration)
             .bouncyClickable(pressedScale = 0.95f) { onClick(session) },
     ) {
+        if (!isExam && bgBitmap != null) {
+            Image(
+                bitmap = bgBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = blockOpacity.coerceIn(0.45f, 1f),
+                modifier = Modifier.fillMaxSize(),
+            )
+            val scrim = (session.bgScrim ?: DEFAULT_COURSE_BG_SCRIM)
+                .coerceIn(MIN_COURSE_BG_SCRIM, MAX_COURSE_BG_SCRIM)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = (scrim - 0.06f).coerceAtLeast(0.18f)),
+                                Color.Black.copy(alpha = (scrim + 0.08f).coerceAtMost(0.92f)),
+                            ),
+                        ),
+                    ),
+            )
+        }
+
         if (isExam) {
             Text(
                 text = "考",
@@ -1018,7 +1065,8 @@ private fun CourseBlock(
                 maxLines = if (span >= 2) 3 else 2,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = FontWeight.SemiBold,
-                color = rawTitleFg,
+                color = titleFg,
+                style = LocalTextStyle.current.copy(shadow = textShadow),
             )
 
             val showTeacher = !isExam && (
@@ -1038,7 +1086,8 @@ private fun CourseBlock(
                         lineHeight = (prefs.roomFontSp + 1.5f).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = rawSubFg,
+                        color = subFg,
+                        style = LocalTextStyle.current.copy(shadow = textShadow),
                     )
                 }
             } else if (showTeacher && span >= 2) {
@@ -1049,7 +1098,8 @@ private fun CourseBlock(
                         lineHeight = (prefs.roomFontSp + 1.5f).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = rawSubFg,
+                        color = subFg,
+                        style = LocalTextStyle.current.copy(shadow = textShadow),
                     )
                 }
             }
@@ -1069,7 +1119,8 @@ private fun CourseBlock(
                         lineHeight = (roomFont + 1.5f).sp,
                         maxLines = if (span >= 2) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = rawSubFg,
+                        color = subFg,
+                        style = LocalTextStyle.current.copy(shadow = textShadow),
                     )
                 }
             }
@@ -1376,16 +1427,19 @@ internal fun CourseDetailSheet(
     course: Course,
     weekIndex: Int,
     selectedSession: Session? = null,
+    palettePreset: CoursePalettePreset = CoursePalettePreset.STYLE_DEFAULT,
     onDismiss: () -> Unit,
     /** 该课的显示覆盖（issue #6 保底）；有则显示「已自定义」与编辑/恢复入口 */
     overrides: DisplayOverridesView? = null,
     onApplyEdits: ((Course, String, Map<String, String>) -> Unit)? = null,
+    onApplyAppearance: ((Course, String?, String?, Float?) -> Unit)? = null,
     onResetOverrides: ((Course) -> Unit)? = null,
     activeReschedule: CourseReschedule? = null,
     onOpenReschedule: ((Session) -> Unit)? = null,
     onRevertReschedule: ((String) -> Unit)? = null,
 ) {
     var editOpen by remember(course) { mutableStateOf(false) }
+    var appearanceOpen by remember(course) { mutableStateOf(false) }
     if (editOpen && onApplyEdits != null) {
         EditDisplayDialog(
             course = course,
@@ -1394,6 +1448,20 @@ internal fun CourseDetailSheet(
             onSave = { name, rooms ->
                 onApplyEdits(course, name, rooms)
                 editOpen = false
+            },
+        )
+    }
+    if (appearanceOpen && onApplyAppearance != null) {
+        CourseAppearanceDialog(
+            course = course,
+            palettePreset = palettePreset,
+            initialColor = overrides?.color,
+            initialBgImage = overrides?.bgImage,
+            initialBgScrim = overrides?.bgScrim,
+            onDismiss = { appearanceOpen = false },
+            onSave = { colorHex, bgImage, bgScrim ->
+                onApplyAppearance(course, colorHex, bgImage, bgScrim)
+                appearanceOpen = false
             },
         )
     }
@@ -1452,11 +1520,20 @@ internal fun CourseDetailSheet(
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            // 显示编辑与单节调课入口
-            if (onApplyEdits != null || (selectedSession != null && onOpenReschedule != null)) {
+            // 显示编辑、外观配色与单节调课入口
+            if (onApplyEdits != null || onApplyAppearance != null || (selectedSession != null && onOpenReschedule != null)) {
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (onApplyAppearance != null) {
+                        TextButton(onClick = { appearanceOpen = true }) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (overrides?.color != null || overrides?.bgImage != null) "改配色/背景" else "配色与背景",
+                            )
+                        }
+                    }
                     if (selectedSession != null && onOpenReschedule != null) {
                         TextButton(onClick = { onOpenReschedule(selectedSession) }) {
                             Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(16.dp))
@@ -1473,7 +1550,7 @@ internal fun CourseDetailSheet(
                         TextButton(onClick = { editOpen = true }) {
                             Icon(Icons.Filled.Edit, contentDescription = null, Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (overrides?.any == true) "改显示" else "编辑显示")
+                            Text(if (overrides?.name != null || overrides?.rooms?.isNotEmpty() == true) "改显示" else "编辑显示")
                         }
                         if (overrides?.any == true && onResetOverrides != null) {
                             TextButton(onClick = { onResetOverrides(course) }) { Text("恢复默认") }

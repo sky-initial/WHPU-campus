@@ -36,7 +36,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zzupocket.app.core.AppGraph
 import com.zzupocket.app.core.ScheduleText
+import com.zzupocket.app.data.prefs.UiPrefs
 import com.zzupocket.app.domain.Course
 import com.zzupocket.app.domain.currentTeachers
 
@@ -53,6 +55,7 @@ fun CourseOverviewScreen(
     vm: ScheduleViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val prefs by AppGraph.uiPrefsStore.flow.collectAsStateWithLifecycle(initialValue = UiPrefs())
 
     // 自己的 VM 实例也要先加载学期列表，之后再切到指定学期
     LaunchedEffect(state.semesters, semesterId) {
@@ -117,9 +120,11 @@ fun CourseOverviewScreen(
             course = course,
             weekIndex = state.weekIndex,
             selectedSession = state.detailSession,
+            palettePreset = prefs.coursePalettePreset,
             onDismiss = vm::closeDetail,
             overrides = state.detailOverrides,
             onApplyEdits = vm::applyDisplayEdits,
+            onApplyAppearance = vm::applyCourseAppearance,
             onResetOverrides = vm::resetDisplayOverrides,
         )
     }

@@ -490,14 +490,18 @@ class ScheduleRepository(
      * 一个自定义日程 = 若干周的同一条记录（每周一行），和教务课程一个存法。
      * 这样网格、今天、翻周全都不用改；教务刷新时也只删 source = 'eas' 的行。
      */
-    suspend fun customPlans(semesterId: Int): List<Plan> =
-        db.courseSessionDao().bySemesterAndSource(semesterId, SOURCE_CUSTOM)
+    suspend fun customPlans(semesterId: Int): List<Plan> {
+        val ovs = overridesOrNull(semesterId).orEmpty()
+        val bgImageBy = ovs.filter { it.kind == KIND_BG_IMAGE }.associate { it.courseCode to it.value }
+        val bgScrimBy = ovs.filter { it.kind == KIND_BG_SCRIM }.associate { it.courseCode to it.value.toFloatOrNull() }
+        return db.courseSessionDao().bySemesterAndSource(semesterId, SOURCE_CUSTOM)
             .groupBy { it.courseKey }
             .map { (courseKey, rows) ->
                 val head = rows.minByOrNull { it.weekIndex } ?: rows.first()
+                val code = courseKey.removePrefix("$semesterId:")
                 Plan(
                     // 表格里没有单列 courseCode，日程标识就存在 courseKey 里
-                    code = courseKey.removePrefix("$semesterId:"),
+                    code = code,
                     semesterId = semesterId,
                     name = head.courseName,
                     weekday = head.weekday,
@@ -507,9 +511,12 @@ class ScheduleRepository(
                     roomText = head.roomText,
                     colorKey = head.color,
                     teacherName = head.teacherName,
+                    bgImage = bgImageBy[code],
+                    bgScrim = bgScrimBy[code],
                 )
             }
             .sortedWith(compareBy({ it.weekday }, { it.startUnit }))
+    }
 
     /** 新建或改写一个日程；返回它的 code（新建时是刚生成的） */
     suspend fun savePlan(spec: PlanSpec): String {
@@ -552,11 +559,18 @@ class ScheduleRepository(
             )
         }
         if (rows.isNotEmpty()) dao.upsertAll(rows)
+        // 若类型切换导致 code 前缀变化，迁移或同步单课背景图覆盖
+        if (spec.code != null && spec.code != code) {
+            db.displayOverrideDao().deleteByCourse(spec.semesterId, spec.code)
+        }
+        saveDisplayBgImageOverride(spec.semesterId, code, spec.bgImage, spec.bgScrim)
         return code
     }
 
-    suspend fun deletePlan(semesterId: Int, code: String) =
+    suspend fun deletePlan(semesterId: Int, code: String) {
         db.courseSessionDao().deleteByCourseKey(courseKeyOf(semesterId, code))
+        db.displayOverrideDao().deleteByCourse(semesterId, code)
+    }
 
     /**
      * 这个日程和哪些教务课程撞了（同一天、周次有交集、节次有重叠）。
@@ -798,6 +812,80 @@ class ScheduleRepository(
         return v.ifEmpty { null }
     }
 
+    /**
+     * 保存/清除整门课的自定义颜色覆盖（`#RRGGBB` 或色板 ID）。空白 = 清除（恢复自动配色）。
+     */
+    suspend fun saveDisplayColorOverride(semesterId: Int, courseCode: String, colorValue: String?): String? {
+        val id = colorOverrideId(semesterId, courseCode)
+        val v = colorValue?.trim().orEmpty()
+        if (v.isEmpty()) {
+            db.displayOverrideDao().deleteById(id)
+        } else {
+            db.displayOverrideDao().upsert(
+                DisplayOverrideEntity(
+                    id = id,
+                    semesterId = semesterId,
+                    courseCode = courseCode,
+                    kind = KIND_COLOR,
+                    weekday = null,
+                    startUnit = null,
+                    value = v,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        return v.ifEmpty { null }
+    }
+
+    /**
+     * 保存/清除整门课的格子背景图及遮罩浓度覆盖。
+     * [fileName] 为空或空白时同时清掉图片与遮罩记录。
+     */
+    suspend fun saveDisplayBgImageOverride(
+        semesterId: Int,
+        courseCode: String,
+        fileName: String?,
+        scrim: Float?,
+    ) {
+        val imgId = bgImageOverrideId(semesterId, courseCode)
+        val scrimId = bgScrimOverrideId(semesterId, courseCode)
+        val name = fileName?.trim().orEmpty()
+        val now = System.currentTimeMillis()
+        if (name.isEmpty()) {
+            db.displayOverrideDao().deleteById(imgId)
+            db.displayOverrideDao().deleteById(scrimId)
+        } else {
+            db.displayOverrideDao().upsert(
+                DisplayOverrideEntity(
+                    id = imgId,
+                    semesterId = semesterId,
+                    courseCode = courseCode,
+                    kind = KIND_BG_IMAGE,
+                    weekday = null,
+                    startUnit = null,
+                    value = name,
+                    updatedAt = now,
+                ),
+            )
+            if (scrim != null && scrim.isFinite()) {
+                db.displayOverrideDao().upsert(
+                    DisplayOverrideEntity(
+                        id = scrimId,
+                        semesterId = semesterId,
+                        courseCode = courseCode,
+                        kind = KIND_BG_SCRIM,
+                        weekday = null,
+                        startUnit = null,
+                        value = scrim.coerceIn(0.25f, 0.85f).toString(),
+                        updatedAt = now,
+                    ),
+                )
+            } else {
+                db.displayOverrideDao().deleteById(scrimId)
+            }
+        }
+    }
+
     /** 清掉一门课的全部覆盖（恢复默认） */
     suspend fun clearDisplayOverrides(semesterId: Int, courseCode: String) =
         db.displayOverrideDao().deleteByCourse(semesterId, courseCode)
@@ -919,6 +1007,15 @@ class ScheduleRepository(
     private fun nameOverrideId(semesterId: Int, courseCode: String) =
         "$semesterId|$courseCode|$KIND_NAME"
 
+    private fun colorOverrideId(semesterId: Int, courseCode: String) =
+        "$semesterId|$courseCode|$KIND_COLOR"
+
+    private fun bgImageOverrideId(semesterId: Int, courseCode: String) =
+        "$semesterId|$courseCode|$KIND_BG_IMAGE"
+
+    private fun bgScrimOverrideId(semesterId: Int, courseCode: String) =
+        "$semesterId|$courseCode|$KIND_BG_SCRIM"
+
     private fun roomOverrideId(
         semesterId: Int,
         courseCode: String,
@@ -997,14 +1094,17 @@ class ScheduleRepository(
         const val SOURCE_EAS = "eas"
         const val SOURCE_CUSTOM = "custom"
 
-        /** 显示覆盖的类型：课程名（整门课）/ 教室（单时段） */
+        /** 显示覆盖的类型：课程名（整门课）/ 教室（单时段）/ 颜色 / 格子背景图 / 背景图遮罩 */
         const val KIND_NAME = "name"
         const val KIND_ROOM = "room"
+        const val KIND_COLOR = "color"
+        const val KIND_BG_IMAGE = "bg_image"
+        const val KIND_BG_SCRIM = "bg_scrim"
 
         /**
          * 把显示覆盖应用到 Session 列表（纯函数，单测见 DisplayOverrideTest）。
          *
-         * 名称覆盖键 = (semesterId, courseCode)，替换 courseName（网格/今天/组件全生效）；
+         * 名称/颜色/格子背景图覆盖键 = (semesterId, courseCode)（作用整门课，网格/今天/组件全生效）；
          * 教室覆盖键 = (semesterId, courseCode, weekday, startUnit) + 周次——
          * `weeks == null` 作用该时段全部周；否则只作用 [DisplayOverrideEntity.weeks]
          * 列的教学周（单双周换教室的课拆成两条互不干扰），**精确周优先于全部周**。
@@ -1016,11 +1116,25 @@ class ScheduleRepository(
             if (overrides.isEmpty()) return sessions
             val nameBy = overrides.filter { it.kind == KIND_NAME }
                 .associate { (it.semesterId to it.courseCode) to it.value }
+            val colorBy = overrides.filter { it.kind == KIND_COLOR }
+                .associate { (it.semesterId to it.courseCode) to it.value }
+            val bgImageBy = overrides.filter { it.kind == KIND_BG_IMAGE }
+                .associate { (it.semesterId to it.courseCode) to it.value }
+            val bgScrimBy = overrides.filter { it.kind == KIND_BG_SCRIM }
+                .associate { (it.semesterId to it.courseCode) to it.value.toFloatOrNull() }
             val roomBy = overrides.filter { it.kind == KIND_ROOM && it.weekday != null && it.startUnit != null }
                 .groupBy { Triple(it.semesterId, it.courseCode, it.weekday!! to it.startUnit!!) }
             return sessions.map { s ->
                 var out = s
-                nameBy[s.semesterId to s.courseCode]?.let { out = out.copy(courseName = it) }
+                val courseId = s.semesterId to s.courseCode
+                nameBy[courseId]?.let { out = out.copy(courseName = it) }
+                colorBy[courseId]?.let { out = out.copy(color = it) }
+                bgImageBy[courseId]?.let { img ->
+                    out = out.copy(
+                        bgImage = img,
+                        bgScrim = bgScrimBy[courseId]?.coerceIn(0.25f, 0.85f),
+                    )
+                }
                 roomBy[Triple(s.semesterId, s.courseCode, s.weekday to s.startUnit)]
                     ?.let { slotOverrides ->
                         val exact = slotOverrides.firstOrNull { parseWeeks(it.weeks)?.contains(s.weekIndex) == true }

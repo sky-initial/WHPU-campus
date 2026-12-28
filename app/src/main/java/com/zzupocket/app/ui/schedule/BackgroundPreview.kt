@@ -2,6 +2,7 @@ package com.zzupocket.app.ui.schedule
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,8 +35,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -52,17 +55,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.zzupocket.app.data.prefs.BackgroundScrimTone
 import com.zzupocket.app.data.prefs.BlockBorder
 import com.zzupocket.app.data.prefs.CourseColorMode
 import com.zzupocket.app.data.prefs.CourseTextMode
 import com.zzupocket.app.data.prefs.DarkMode
 import com.zzupocket.app.data.prefs.UiPrefs
+import com.zzupocket.app.ui.theme.LocalVisualStyle
 import kotlin.math.roundToInt
 
 data class PreviewCourseBlock(
@@ -72,6 +79,9 @@ data class PreviewCourseBlock(
     val startUnit: Int,
     val endUnit: Int,
     val colorKey: String,
+    val customColor: String? = null,
+    val bgImage: String? = null,
+    val bgScrim: Float? = null,
 )
 
 internal val DEFAULT_PREVIEW_BLOCKS = listOf(
@@ -178,6 +188,8 @@ fun FullScreenBackgroundPreviewDialog(
     onOpacityChange: (Float) -> Unit,
     onBlurChange: (Float) -> Unit,
     onScrimChange: (Float) -> Unit,
+    onScrimToneChange: (BackgroundScrimTone) -> Unit = {},
+    onBlockOpacityChange: (Float?) -> Unit = {},
     onNavBarTransparentChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -305,12 +317,38 @@ fun FullScreenBackgroundPreviewDialog(
                                     onChange = onBlurChange,
                                 )
                                 CompactSliderRow(
-                                    label = "底色浓度",
+                                    label = "底色遮罩",
                                     display = "${(prefs.backgroundScrim * 100).roundToInt()}%",
                                     value = prefs.backgroundScrim,
                                     range = 0f..0.9f,
                                     onChange = onScrimChange,
                                 )
+                                val effectiveBlockAlpha = prefs.effectiveCourseBlockOpacity(hasWallpaper = true)
+                                CompactSliderRow(
+                                    label = "格子浓度",
+                                    display = "${(effectiveBlockAlpha * 100).roundToInt()}%",
+                                    value = effectiveBlockAlpha,
+                                    range = 0.35f..1f,
+                                    onChange = { onBlockOpacityChange(it) },
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "遮罩色调",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.width(58.dp),
+                                    )
+                                    BackgroundScrimTone.entries.forEach { tone ->
+                                        FilterChip(
+                                            selected = prefs.backgroundScrimTone == tone,
+                                            onClick = { onScrimToneChange(tone) },
+                                            label = { Text(tone.label, fontSize = 11.sp) },
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -376,6 +414,8 @@ private fun PreviewScheduleGrid(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val style = LocalVisualStyle.current
     val dayCount = if (prefs.showWeekend) 7 else 5
     val dayLabels = listOf("一", "二", "三", "四", "五", "六", "日").take(dayCount)
     val dark = when (prefs.darkMode) {
@@ -386,6 +426,7 @@ private fun PreviewScheduleGrid(
     val cellHeight = unitHeightDp.dp
     val gridHeight = cellHeight * maxUnits
     val unitColWidth = if (compact) 18.dp else 28.dp
+    val blockOpacity = prefs.effectiveCourseBlockOpacity(hasWallpaper = true)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -424,7 +465,24 @@ private fun PreviewScheduleGrid(
                         val end = block.endUnit.coerceIn(start, maxUnits)
                         val top = cellHeight * (start - 1)
                         val height = cellHeight * (end - start + 1)
-                        val bg = previewBlockColor(block.colorKey, prefs.colorMode, dark)
+                        val customArgb = parseCourseColorArgb(block.customColor)
+                        val (rawBg, rawTitleFg, _) = when {
+                            customArgb != null -> customCourseColors(customArgb, dark)
+                            prefs.colorMode == CourseColorMode.SINGLE -> Triple(
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            else -> resolvePaletteCourseColors(block.colorKey, style, prefs.coursePalettePreset, dark)
+                        }
+                        val blockBitmap = rememberCourseBlockImage(context, block.bgImage)
+                        val hasImg = blockBitmap != null
+                        val titleColor = if (hasImg) Color.White else rawTitleFg
+                        val textShadow = if (hasImg || blockOpacity < 0.78f) {
+                            courseBlockTextShadow(titleColor, strong = hasImg)
+                        } else {
+                            null
+                        }
                         val corner = RoundedCornerShape(if (compact) 5.dp else 8.dp)
                         val borderMod = when (prefs.blockBorder) {
                             BlockBorder.NONE -> Modifier
@@ -438,19 +496,36 @@ private fun PreviewScheduleGrid(
                                 .padding(top = top + 1.dp)
                                 .height((height - 2.dp).coerceAtLeast(12.dp))
                                 .clip(corner)
-                                .background(bg.copy(alpha = 0.88f))
-                                .then(borderMod)
-                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                .background(rawBg.copy(alpha = (rawBg.alpha * blockOpacity).coerceIn(0.32f, 1f)))
+                                .then(borderMod),
                         ) {
-                            val showRoom = prefs.courseTextMode == CourseTextMode.NAME_ROOM && block.room.isNotBlank()
+                            if (blockBitmap != null) {
+                                Image(
+                                    bitmap = blockBitmap,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    alpha = blockOpacity.coerceIn(0.45f, 1f),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                val scrim = (block.bgScrim ?: DEFAULT_COURSE_BG_SCRIM)
+                                    .coerceIn(MIN_COURSE_BG_SCRIM, MAX_COURSE_BG_SCRIM)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = scrim)),
+                                )
+                            }
+                            val showRoom = prefs.courseTextMode != CourseTextMode.NAME && block.room.isNotBlank()
                             val text = if (showRoom && !compact) "${block.title}\n@${block.room}" else block.title
                             Text(
                                 text = text,
                                 fontSize = if (compact) 8.sp else 10.sp,
                                 lineHeight = if (compact) 10.sp else 12.sp,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = titleColor,
+                                style = LocalTextStyle.current.copy(shadow = textShadow),
                                 maxLines = if (compact) 2 else 4,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -507,28 +582,4 @@ private fun PreviewDockBar(transparentBar: Boolean, compact: Boolean) {
             }
         }
     }
-}
-
-@Composable
-private fun previewBlockColor(key: String, mode: CourseColorMode, dark: Boolean): Color {
-    if (mode == CourseColorMode.SINGLE) return MaterialTheme.colorScheme.secondaryContainer
-    val lightPalette = listOf(
-        Color(0xFFD6E4FF),
-        Color(0xFFD3F4E4),
-        Color(0xFFFFE4D1),
-        Color(0xFFEAD9FF),
-        Color(0xFFFFD8E4),
-        Color(0xFFD2F1F7),
-    )
-    val darkPalette = listOf(
-        Color(0xFF284166),
-        Color(0xFF1F4E3D),
-        Color(0xFF5C3B24),
-        Color(0xFF453166),
-        Color(0xFF5E2C42),
-        Color(0xFF1E4954),
-    )
-    val palette = if (dark) darkPalette else lightPalette
-    val index = (key.hashCode() and 0x7FFFFFFF) % palette.size
-    return palette[index]
 }

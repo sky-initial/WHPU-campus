@@ -48,6 +48,7 @@ import com.zzupocket.app.data.repo.ScheduleRepository
 import com.zzupocket.app.domain.FocusStats
 import com.zzupocket.app.domain.Phase
 import com.zzupocket.app.domain.PlanColor
+import com.zzupocket.app.ui.schedule.parseCourseColorArgb
 import com.zzupocket.app.domain.Session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -197,7 +198,7 @@ class TodayTimelineViewModel : ViewModel() {
             title = session.courseName,
             // 老师不进时间轴（点开课程详情能看到）；地点统一规整成"南2 206"
             subtitle = ScheduleText.tidyPlace(session.roomText ?: session.campusText).orEmpty(),
-            colorArgb = PlanColor.of(session.color)?.argb,
+            colorArgb = parseCourseColorArgb(session.color) ?: PlanColor.of(session.color)?.argb,
             focusSeconds = ref?.let { focusByRef[it] } ?: 0,
         )
     }
